@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nadmetanja Ogulin</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; color: #1f2937; }
+    h1 { margin-bottom: 4px; }
+    .muted { color: #6b7280; margin-top: 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+    th, td { border: 1px solid #d1d5db; padding: 8px; font-size: 14px; text-align: left; vertical-align: top; }
+    th { background: #f3f4f6; }
+    .status { font-weight: 600; }
+    .empty { margin-top: 16px; padding: 12px; background: #f9fafb; border: 1px solid #e5e7eb; }
+    form { margin-top: 12px; }
+    select, button { padding: 6px 10px; }
+  </style>
+</head>
+<body>
+  <h1>Nadmetanja UŠP Ogulin</h1>
+  <p class="muted">Dnevnik uvoza (lokalna baza). Točnost podataka provjerava se prije spremanja.</p>
+
+  <form method="get" action="/">
+    <label for="godina">Godina:</label>
+    <select id="godina" name="godina">
+      {% for y in years %}
+      <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Prikaži</button>
+  </form>
+
+  {% if logs %}
+  <table>
+    <thead>
+      <tr>
+        <th>Godina</th>
+        <th>Broj nadmetanja</th>
+        <th>Datum nadmetanja</th>
+        <th>Datum provjere</th>
+        <th>Status</th>
+        <th>PDF objava</th>
+        <th>PDF zapisnik</th>
+        <th>Napomena</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in logs %}
+      <tr>
+        <td>{{ row.godina }}</td>
+        <td>{{ row.broj_nadmetanja }}</td>
+        <td>{{ row.datum_nadmetanja or "" }}</td>
+        <td>{{ row.datum_provjere }}</td>
+        <td class="status">{{ row.status }}</td>
+        <td>{{ row.pdf_objava_putanja or "" }}</td>
+        <td>{{ row.pdf_zapisnik_putanja or "" }}</td>
+        <td>{{ row.napomena or "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">Nema zapisa u dnevniku za odabranu godinu.</div>
+  {% endif %}
+</body>
+</html>

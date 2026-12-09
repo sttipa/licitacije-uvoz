@@ -1,0 +1,5 @@
+# Reconcile: Excel Izračun_LIC_ANALIZA (SVE)
+- Source: C:\VSCode\1_PROJEKTI\LIC_AUTOMATIKA\Izračun_LIC_ANALIZA – kopija.xlsx, sheet SVE (38 cols), Pivot, MP, Kupci_OIB, Radna.
+- SVE columns (key): Nadm. Br., R.BR. Grupe, Šumarija, Mjesto prodaje, Vrsta drva, KDS, GJ, Naziv stovarišta/GJ odjel odsjek, Količina (m3/t), Početna vrijed. (€), Početna €/m3, Postotak s licitacije, Izlic. Vrijednost (€), Izlicitirano €/m3, Vrijednost na p.s. (franko), €/m3 na p.s., Najviša ponuda, OIB kupca, Otprema DA, NEPRODANO, Nadmet. Br Datum otv., ponavljano na nad. br. plus duplicate/Stupac helper columns.
+- PRD coverage: captured main fields and calculations. FR-19 explicitly excludes "Otprema DA" and "ponavljano na nad. br." per user decision. Franko mapped to "Vrijednost na p.s." (manual total) with derived €/m3.
+- Gaps/notes: Excel has duplicate/helper columns (Stupac1/2/3/4, duplicated block) - not needed in app. "Nadmet. Br Datum otv." exists in Excel but not explicitly listed as required field; PRD keeps nadmetanje id/godina/date where available (minor, non-blocking). "Otprema DA" excluded by user.

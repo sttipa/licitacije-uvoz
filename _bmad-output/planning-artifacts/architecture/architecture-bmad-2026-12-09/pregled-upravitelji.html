@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nadmetanja Ogulin – pregled za upravitelje</title>
+<style>
+ body{font-family:Segoe UI,Arial,sans-serif;margin:0;background:#f6f7f4;color:#1f2a1f;line-height:1.45}
+ header{background:#2f5d3a;color:#fff;padding:28px 24px}
+ header h1{margin:0 0 6px;font-size:28px} header p{margin:0;opacity:.95}
+ main{max-width:980px;margin:0 auto;padding:24px}
+ .card{background:#fff;border:1px solid #dbe3d8;border-radius:10px;padding:18px 20px;margin:0 0 16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+ h2{margin:0 0 10px;font-size:20px;color:#2f5d3a}
+ ul{margin:8px 0 0 20px} li{margin:6px 0}
+ .flow{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+ .step{flex:1 1 180px;background:#eef5ef;border:1px solid #cfe0d2;border-radius:8px;padding:12px}
+ .step b{display:block;margin-bottom:4px;color:#234a2d}
+ .note{background:#fff8e6;border-left:5px solid #d8a21a;padding:12px 14px;border-radius:4px}
+ .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+ .k{font-weight:600;color:#2f5d3a}
+ footer{padding:10px 24px 28px;color:#5a665a;font-size:13px;max-width:980px;margin:0 auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>Nadmetanja Ogulin – digitalni pregled</h1>
+  <p>Kratki pregled za upravitelje šumarija: što alat radi i što dobivate. (Radna verzija)</p>
+</header>
+<main>
+  <div class="card">
+    <h2>Što ovo rješava</h2>
+    <p>Danas se rezultati javnih nadmetanja Hrvatskih šuma ručno prepisuju iz PDF zapisnika u Excel. Alat taj posao automatizira za <b>UŠP Ogulin</b>: preuzima zapisnike, izvlači podatke i sprema ih u bazu po godini, uz pregled i izvoz.</p>
+    <div class="note"><b>Najvažnije pravilo:</b> točnost podataka je važnija od brzine. Ako podatak nije sigurno pročitan, sustav to prijavi – ne pogađa.</div>
+  </div>
+
+  <div class="card">
+    <h2>Kako radi (jednostavno)</h2>
+    <div class="flow">
+      <div class="step"><b>1. Provjera</b>Otvorite aplikaciju. Sustav provjeri ima li novo nadmetanje/zapisnik koji još nije uvezen.</div>
+      <div class="step"><b>2. Uvoz</b>Preuzme PDF (ili učita lokalne PDF-ove) i spremi ih lokalno. Čita samo UŠP Ogulin.</div>
+      <div class="step"><b>3. Obrada</b>Za svaku grupu s ponudom sprema <b>pobjednika</b> (najveći %). Grupe bez ponude idu odvojeno u “Neprodano”.</div>
+      <div class="step"><b>4. Pregled</b>Dashboard po godini: šumarije, vrste drva, sortimenti, kupci, Excel izvoz.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Što ćete vidjeti u aplikaciji</h2>
+    <div class="grid">
+      <div><div class="k">Dashboard godine</div>Brzi pregled tekuće godine i što je novo za uvoz. Nove godine kreću prazno; stare ostaju dostupne.</div>
+      <div><div class="k">Prodane grupe</div>Samo pobjednička ponuda: količina, početna cijena, % iznad početne, izlicitirano, kupac.</div>
+      <div><div class="k">Neprodano (odvojeno)</div>Grupe gdje nije bilo ponude – zaseban pregled, ne miješa se s prodanim.</div>
+      <div><div class="k">Ponuditelji</div>Jedinstveni popis ponuditelja, abecedno, s brzom pretragom.</div>
+      <div><div class="k">Ručni podaci</div>“Franko šumska cesta” unosite ručno (ukupno); aplikacija izračuna EUR/m³ i “plaćeno više”. Napomena po grupi.</div>
+      <div><div class="k">Izvoz u Excel</div>Filtrirani pregled (šumarija/vrsta/sortiment/kupac) izvozite u Excel.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Važna pravila (dogovoreno)</h2>
+    <ul>
+      <li>Obuhvat: samo <b>UŠP Ogulin</b>.</li>
+      <li>Pobjednik: najveći postotak iznad početne cijene. Ako su isti %, uzima se prvi red u zapisniku (ranije predana ponuda).</li>
+      <li>Neprodano = nema ponude (zaseban tab).</li>
+      <li>“Plaćeno više” = izlicitirano − franko šumska cesta (franko unosite ručno).</li>
+      <li>PDF zapisnici se spremaju lokalno; vodi se evidencija što je uvezeno.</li>
+      <li>Ručni upisi (franko, napomena) ne smiju se izgubiti pri ponovnom uvozu.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Kasnija faza (nije sada)</h2>
+    <p>Alat se radi lokalno, ali je planiran tako da se kasnije može lakše uključiti u postojeću aplikaciju <i>praćenje-dispozicija</i> na serveru. Automatski zakazani uvoz i napredni grafovi mogu doći kasnije.</p>
+  </div>
+</main>
+<footer>Interni pregledni dokument • 2026-12-09 • UŠP Ogulin / nadmetanja HŠ</footer>
+</body>
+</html>
