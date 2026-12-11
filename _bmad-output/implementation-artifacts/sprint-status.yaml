@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 12-09-2026 14:30
-last_updated: 12-11-2026 10:00
+last_updated: 12-11-2026 12:00
 project: BMAD
 project_key: NOKEY
 tracking_system: file-system
@@ -38,7 +38,7 @@ development_status:
   epic-1: in-progress
   1-1-temelj-aplikacije-sqlite-baza-i-dnevnik-uvoza: review
   1-2-parser-objave-i-zapisnika-za-usp-ogulin-s-fixture-testovima: review
-  1-3-uvoz-iz-lokalnih-datoteka-spremanje-pdf-ova-i-neprodano-odvojeno: backlog
+  1-3-uvoz-iz-lokalnih-datoteka-spremanje-pdf-ova-i-neprodano-odvojeno: review
   1-4-provjera-portala-i-uvoz-novog-nadmetanja: backlog
   epic-1-retrospective: optional
 

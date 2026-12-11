@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="hr">
 <head>
   <meta charset="utf-8">
@@ -7,37 +7,88 @@
   <style>
     body { font-family: Arial, sans-serif; margin: 24px; color: #1f2937; }
     h1 { margin-bottom: 4px; }
+    h2 { margin-top: 28px; margin-bottom: 8px; }
     .muted { color: #6b7280; margin-top: 0; }
-    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
-    th, td { border: 1px solid #d1d5db; padding: 8px; font-size: 14px; text-align: left; vertical-align: top; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+    th, td { border: 1px solid #d1d5db; padding: 8px; font-size: 13px; text-align: left; vertical-align: top; }
     th { background: #f3f4f6; }
     .status { font-weight: 600; }
     .empty { margin-top: 16px; padding: 12px; background: #f9fafb; border: 1px solid #e5e7eb; }
     form { margin-top: 12px; }
-    select, button { padding: 6px 10px; }
+    select, button, input[type=text] { padding: 6px 10px; }
+    input[type=text] { width: min(720px, 100%); }
+    .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+    .card { border: 1px solid #e5e7eb; background: #fafafa; padding: 12px; margin-top: 16px; }
+    .tabs { margin-top: 12px; display: flex; gap: 8px; }
+    .tab { padding: 8px 12px; border: 1px solid #d1d5db; background: #fff; text-decoration: none; color: #1f2937; }
+    .tab.active { background: #1f2937; color: #fff; border-color: #1f2937; }
+    .ok { color: #166534; }
+    .warn { color: #92400e; }
+    .err { color: #991b1b; }
+    ul { margin: 8px 0 0 20px; }
   </style>
 </head>
 <body>
   <h1>Nadmetanja UŠP Ogulin</h1>
   <p class="muted">Dnevnik uvoza (lokalna baza). Točnost podataka provjerava se prije spremanja.</p>
 
-  <form method="get" action="/">
-    <label for="godina">Godina:</label>
-    <select id="godina" name="godina">
-      {% for y in years %}
-      <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
-      {% endfor %}
-    </select>
-    <button type="submit">Prikaži</button>
+  <form method="get" action="/" class="row">
+    <div>
+      <label for="godina">Godina:</label><br>
+      <select id="godina" name="godina">
+        {% for y in years %}
+        <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <div><button type="submit">Prikaži</button></div>
   </form>
 
+  <div class="card">
+    <h2 style="margin-top:0">Uvoz iz lokalne mape</h2>
+    <p class="muted">Odaberi mapu s PDF datotekama (objave i zapisnici). PDF-ovi se kopiraju u lokalni `data_dir/pdfs/&lt;godina&gt;/&lt;broj&gt;/`.</p>
+    <form method="post" action="/import-lokalni">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <label for="source_dir">Lokalna mapa:</label><br>
+      <input id="source_dir" type="text" name="source_dir" value="{{ source_dir }}" placeholder="npr. C:\podaci\nadmetanja\2026">
+      <div style="margin-top:8px;">
+        <label><input type="checkbox" name="confirm_overwrite" value="da"> Potvrđujem ponovni uvoz (zamijeni parser-izvedene zapise tog nadmetanja)</label>
+      </div>
+      <div style="margin-top:8px;"><button type="submit">Pokreni uvoz</button></div>
+    </form>
+
+    {% if import_result %}
+      <div style="margin-top:12px;">
+        <strong>Sažetak:</strong>
+        uvezeno {{ import_result.summary.uvezeno }},
+        preskočeno {{ import_result.summary.preskoceno }},
+        greška {{ import_result.summary.greska }},
+        nema Ogulin podataka {{ import_result.summary.nema_ogulin_podataka }}.
+        {% if import_result.summary.za_potvrdu %}
+          <div class="warn" style="margin-top:8px;">Potrebna potvrda za postojeća nadmetanja:
+            {% for z in import_result.summary.za_potvrdu %}{{ z.godina }}-{{ z.broj_nadmetanja }}{% if not loop.last %}, {% endif %}{% endfor %}
+          </div>
+        {% endif %}
+        <ul>
+          {% for r in import_result.results %}
+            <li class="{% if r.status == 'uvezeno' %}ok{% elif r.status == 'greska' %}err{% else %}warn{% endif %}">
+              {{ r.godina or "" }}{% if r.broj_nadmetanja %}-{{ r.broj_nadmetanja }}{% endif %} — {{ r.status }} — {{ r.poruka }}
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+  </div>
+
+  <h2>Dnevnik uvoza</h2>
   {% if logs %}
   <table>
     <thead>
       <tr>
         <th>Godina</th>
-        <th>Broj nadmetanja</th>
-        <th>Datum nadmetanja</th>
+        <th>Broj</th>
         <th>Datum provjere</th>
         <th>Status</th>
         <th>PDF objava</th>
@@ -50,7 +101,6 @@
       <tr>
         <td>{{ row.godina }}</td>
         <td>{{ row.broj_nadmetanja }}</td>
-        <td>{{ row.datum_nadmetanja or "" }}</td>
         <td>{{ row.datum_provjere }}</td>
         <td class="status">{{ row.status }}</td>
         <td>{{ row.pdf_objava_putanja or "" }}</td>
@@ -62,6 +112,63 @@
   </table>
   {% else %}
   <div class="empty">Nema zapisa u dnevniku za odabranu godinu.</div>
+  {% endif %}
+
+  <h2>Grupe</h2>
+  <div class="tabs">
+    <a class="tab {% if tab == 'prodano' %}active{% endif %}" href="/?godina={{ selected_year }}&tab=prodano">Prodano</a>
+    <a class="tab {% if tab == 'neprodano' %}active{% endif %}" href="/?godina={{ selected_year }}&tab=neprodano">Neprodano</a>
+  </div>
+
+  {% if tab == 'prodano' %}
+    {% if prodano %}
+    <table>
+      <thead>
+        <tr><th>Nadmetanje</th><th>RB</th><th>Šumarija</th><th>Vrsta</th><th>Količina m3</th><th>Početna EUR</th><th>%</th><th>Izlicitirano EUR</th><th>Kupac</th><th>OIB</th></tr>
+      </thead>
+      <tbody>
+        {% for g in prodano %}
+        <tr>
+          <td>{{ g.broj_nadmetanja }}</td>
+          <td>{{ g.rb_grupa }}</td>
+          <td>{{ g.sumarija }}</td>
+          <td>{{ g.vrsta_drva or "" }}</td>
+          <td>{{ g.kolicina_m3 or "" }}</td>
+          <td>{{ g.pocetna_eur or "" }}</td>
+          <td>{{ g.posto_iznad_pocetne or "" }}</td>
+          <td>{{ g.izlicitirano_eur or "" }}</td>
+          <td>{{ g.kupac_naziv or "" }}</td>
+          <td>{{ g.kupac_oib or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">Nema prodanih grupa za odabranu godinu.</div>
+    {% endif %}
+  {% else %}
+    {% if neprodano %}
+    <table>
+      <thead>
+        <tr><th>Nadmetanje</th><th>RB</th><th>Šumarija</th><th>Vrsta</th><th>Količina m3</th><th>Početna EUR</th><th>Razlog</th></tr>
+      </thead>
+      <tbody>
+        {% for g in neprodano %}
+        <tr>
+          <td>{{ g.broj_nadmetanja }}</td>
+          <td>{{ g.rb_grupa }}</td>
+          <td>{{ g.sumarija }}</td>
+          <td>{{ g.vrsta_drva or "" }}</td>
+          <td>{{ g.kolicina_m3 or "" }}</td>
+          <td>{{ g.pocetna_eur or "" }}</td>
+          <td>{{ g.razlog or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">Nema neprodanih grupa za odabranu godinu.</div>
+    {% endif %}
   {% endif %}
 </body>
 </html>
