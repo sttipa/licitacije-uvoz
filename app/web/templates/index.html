@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="hr">
 <head>
   <meta charset="utf-8">
@@ -43,8 +43,8 @@
   </style>
 </head>
 <body>
-  <h1>Nadmetanja UŠP Ogulin</h1>
-  <p class="muted">Lokalna evidencija nadmetanja. Točnost podataka provjerava se prije spremanja.</p>
+  <h1>Nadmetanja UĹ P Ogulin</h1>
+  <p class="muted">Lokalna evidencija nadmetanja. ToÄŤnost podataka provjerava se prije spremanja.</p>
 
   <div class="nav">
     <a class="{% if active_page == 'uvoz' %}active{% endif %}" href="/?godina={{ selected_year }}">1. Uvoz i dnevnik</a>
@@ -54,10 +54,10 @@
 
   {% if active_page == 'uvoz' %}
   <div class="card">
-    <h2 style="margin-top:0">Sažetak ({{ selected_year }})</h2>
+    <h2 style="margin-top:0">SaĹľetak ({{ selected_year }})</h2>
     <div class="kpi">
       <div class="box"><div class="label">Uvezeno</div><div class="value ok">{{ summary.uvezeno }}</div></div>
-      <div class="box"><div class="label">Greške</div><div class="value err">{{ summary.greska }}</div></div>
+      <div class="box"><div class="label">GreĹˇke</div><div class="value err">{{ summary.greska }}</div></div>
       <div class="box"><div class="label">Nema Ogulin podataka</div><div class="value warn">{{ summary.nema_ogulin_podataka }}</div></div>
       <div class="box"><div class="label">Prodano grupa</div><div class="value">{{ summary.prodano }}</div></div>
       <div class="box"><div class="label">Neprodano grupa</div><div class="value">{{ summary.neprodano }}</div></div>
@@ -75,12 +75,12 @@
       </select>
     </div>
     <input type="hidden" name="tab" value="{{ tab }}">
-    <div><button type="submit">Prikaži</button></div>
+    <div><button type="submit">PrikaĹľi</button></div>
   </form>
 
   <div class="card">
-    <h2 style="margin-top:0">Provjera portala HŠ</h2>
-    <p class="muted">Provjerava <code>nadmetanja.hrsume.hr</code> (naslovnica + arhiva) i prikazuje nadmetanja kojih nema u lokalnom dnevniku (ili su u grešci).</p>
+    <h2 style="margin-top:0">Provjera portala HĹ </h2>
+    <p class="muted">Provjerava <code>nadmetanja.hrsume.hr</code> (naslovnica + arhiva) i prikazuje nadmetanja kojih nema u lokalnom dnevniku (ili su u greĹˇci).</p>
     <form method="post" action="/portal/provjeri">
       <input type="hidden" name="godina" value="{{ selected_year }}">
       <input type="hidden" name="tab" value="{{ tab }}">
@@ -136,20 +136,20 @@
       <label for="source_dir">Lokalna mapa:</label><br>
       <input id="source_dir" type="text" name="source_dir" value="{{ source_dir }}" placeholder="npr. C:\podaci\nadmetanja\2026">
       <div style="margin-top:8px;">
-        <label><input type="checkbox" name="confirm_overwrite" value="da"> Potvrđujem ponovni uvoz (zamijeni parser-izvedene zapise tog nadmetanja)</label>
+        <label><input type="checkbox" name="confirm_overwrite" value="da"> PotvrÄ‘ujem ponovni uvoz (zamijeni parser-izvedene zapise tog nadmetanja)</label>
       </div>
       <div style="margin-top:8px;"><button type="submit">Pokreni uvoz</button></div>
     </form>
 
     {% if import_result %}
       <div style="margin-top:12px;">
-        <strong>Sažetak:</strong>
+        <strong>SaĹľetak:</strong>
         uvezeno {{ import_result.summary.uvezeno }},
-        preskočeno {{ import_result.summary.preskoceno }},
-        greška {{ import_result.summary.greska }},
+        preskoÄŤeno {{ import_result.summary.preskoceno }},
+        greĹˇka {{ import_result.summary.greska }},
         nema Ogulin podataka {{ import_result.summary.nema_ogulin_podataka }}.
         {% if import_result.summary.za_potvrdu %}
-          <div class="warn" style="margin-top:8px;">Potrebna potvrda za postojeća nadmetanja:
+          <div class="warn" style="margin-top:8px;">Potrebna potvrda za postojeÄ‡a nadmetanja:
             {% for z in import_result.summary.za_potvrdu %}{{ z.godina }}-{{ z.broj_nadmetanja }}{% if not loop.last %}, {% endif %}{% endfor %}
           </div>
         {% endif %}
@@ -203,7 +203,7 @@
         </select>
       </div>
       <div>
-        <label>Šumarija</label><br>
+        <label>Ĺ umarija</label><br>
         <select name="sumarija">
           <option value="">(sve)</option>
           {% for s in options.sumarije %}<option value="{{ s }}" {% if filters.sumarija == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
@@ -221,11 +221,11 @@
     </form>
 
     <div class="kpi">
-      <div class="box"><div class="label">Količina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
-      <div class="box"><div class="label">Početno €</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
-      <div class="box"><div class="label">Izlicitirano €</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
-      <div class="box"><div class="label">Prosj. iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
-      <div class="box"><div class="label">Vrijednost na p.s. €</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
+      <div class="box"><div class="label">KoliÄŤina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
+      <div class="box"><div class="label">PoÄŤetno â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
+      <div class="box"><div class="label">Izlicitirano â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
+      <div class="box"><div class="label">Prosj. iznad poÄŤetne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
     </div>
 
     <div class="tabs">
@@ -239,10 +239,10 @@
       <table>
         <thead>
           <tr>
-            <th>Nadm.br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
-            <th class="num">Količina m3</th><th class="num">Početna €</th><th class="num">Početna €/m3</th><th class="num">% iznad</th>
-            <th class="num">Izlicitirano €</th><th class="num">Izlicit. €/m3</th><th>Kupac</th><th>OIB</th>
-            <th class="num">Vrijednost na p.s. €</th><th class="num">€/m3 na p.s.</th><th>Spremi</th>
+            <th>Nadm.br.</th><th>RB</th><th>Ĺ umarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>StovariĹˇte</th>
+            <th class="num">KoliÄŤina m3</th><th class="num">PoÄŤetna â‚¬</th><th class="num">PoÄŤetna â‚¬/m3</th><th class="num">% iznad</th>
+            <th class="num">Izlicitirano â‚¬</th><th class="num">Izlicit. â‚¬/m3</th><th>Kupac</th><th>OIB</th>
+            <th class="num">Vrijednost na p.s. â‚¬</th><th class="num">â‚¬/m3 na p.s.</th><th>Spremi</th>
           </tr>
         </thead>
         <tbody>
@@ -288,7 +288,7 @@
       <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Nadm.br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th><th class="num">Količina m3</th><th class="num">Početna €</th><th class="num">Početna €/m3</th><th>Razlog</th></tr>
+          <tr><th>Nadm.br.</th><th>RB</th><th>Ĺ umarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>StovariĹˇte</th><th class="num">KoliÄŤina m3</th><th class="num">PoÄŤetna â‚¬</th><th class="num">PoÄŤetna â‚¬/m3</th><th>Razlog</th></tr>
         </thead>
         <tbody>
           {% for g in neprodano %}
@@ -312,7 +312,7 @@
   {% elif active_page == 'dashboard' %}
   <div class="card">
     <h2 style="margin-top:0">Dashboard / Pivot ({{ selected_year }})</h2>
-    <p class="muted">Sume i prosjek (ponderirani) reagiraju na filtere. “Vrijednost na p.s.” se upisuje ručno; “€/m3 na p.s.” se računa automatski.</p>
+    <p class="muted">Sume i prosjek (ponderirani) reagiraju na filtere. â€śVrijednost na p.s.â€ť se upisuje ruÄŤno; â€śâ‚¬/m3 na p.s.â€ť se raÄŤuna automatski.</p>
     <form method="get" action="/dashboard" class="row">
       <div>
         <label>Godina</label><br>
@@ -321,7 +321,7 @@
         </select>
       </div>
       <div>
-        <label>Šumarija</label><br>
+        <label>Ĺ umarija</label><br>
         <select name="sumarija">
           <option value="">(sve)</option>
           {% for s in options.sumarije %}<option value="{{ s }}" {% if filters.sumarija == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
@@ -338,12 +338,12 @@
     </form>
 
     <div class="kpi">
-      <div class="box"><div class="label">Količina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
-      <div class="box"><div class="label">Početno €</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
-      <div class="box"><div class="label">Izlicitirano €</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
-      <div class="box"><div class="label">Prosj. iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
-      <div class="box"><div class="label">Vrijednost na p.s. €</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
-      <div class="box"><div class="label">Razlika (lic. - p.s.) €</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
+      <div class="box"><div class="label">KoliÄŤina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
+      <div class="box"><div class="label">PoÄŤetno â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
+      <div class="box"><div class="label">Izlicitirano â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
+      <div class="box"><div class="label">Prosj. iznad poÄŤetne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
+      <div class="box"><div class="label">Razlika (lic. - p.s.) â‚¬</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
     </div>
   </div>
 
@@ -352,7 +352,7 @@
     {% if dashboard.pivot_kupac %}
     <div class="table-wrap">
     <table>
-      <thead><tr><th>Kupac</th><th class="num">Količina m3</th><th class="num">Vrijednost na p.s. €</th><th class="num">Izlicitirano €</th><th class="num">Razlika (lic-ps) €</th><th class="num">Razlika €/m3</th></tr></thead>
+      <thead><tr><th>Kupac</th><th class="num">KoliÄŤina m3</th><th class="num">Vrijednost na p.s. â‚¬</th><th class="num">Izlicitirano â‚¬</th><th class="num">Razlika (lic-ps) â‚¬</th><th class="num">Razlika â‚¬/m3</th></tr></thead>
       <tbody>
         {% for r in dashboard.pivot_kupac %}
         <tr>
@@ -379,16 +379,16 @@
   </div>
 
   <div class="card">
-    <h3>Pivot: Šumarija × Vrsta drva (KDS) — Količina m3</h3>
+    <h3>Pivot: Ĺ umarija Ă— Vrsta drva (KDS) â€” KoliÄŤina m3</h3>
     {% if dashboard.pivot_kolicina %}
     <div class="table-wrap">
     <table>
-      <thead><tr><th>Šumarija</th><th>Vrsta drva</th>{% for k in dashboard.kds_columns %}<th class="num">{{ k }}</th>{% endfor %}<th class="num">Ukupno</th></tr></thead>
+      <thead><tr><th>Ĺ umarija</th><th>Vrsta drva</th>{% for k in dashboard.kds_columns %}<th class="num">{{ k }}</th>{% endfor %}<th class="num">Ukupno</th></tr></thead>
       <tbody>
         {% for r in dashboard.pivot_kolicina %}
         <tr class="{% if r.level == 'subtotal' %}sub{% elif r.level == 'grand' %}grand{% endif %}">
           <td>{{ r.sumarija }}</td><td>{{ r.vrsta_drva }}</td>
-          {% for k in dashboard.kds_columns %}<td class="num">{{ "%.2f"|format(r.values[k]) }}</td>{% endfor %}
+          {% for k in dashboard.kds_columns %}<td class="num">{{ "%.2f"|format(r['values'][k]) }}</td>{% endfor %}
           <td class="num">{{ "%.2f"|format(r.total) }}</td>
         </tr>
         {% endfor %}
@@ -399,16 +399,16 @@
   </div>
 
   <div class="card">
-    <h3>Pivot: Šumarija × Vrsta drva (KDS) — Izlicitirano €</h3>
+    <h3>Pivot: Ĺ umarija Ă— Vrsta drva (KDS) â€” Izlicitirano â‚¬</h3>
     {% if dashboard.pivot_izlicitirano %}
     <div class="table-wrap">
     <table>
-      <thead><tr><th>Šumarija</th><th>Vrsta drva</th>{% for k in dashboard.kds_columns %}<th class="num">{{ k }}</th>{% endfor %}<th class="num">Ukupno</th></tr></thead>
+      <thead><tr><th>Ĺ umarija</th><th>Vrsta drva</th>{% for k in dashboard.kds_columns %}<th class="num">{{ k }}</th>{% endfor %}<th class="num">Ukupno</th></tr></thead>
       <tbody>
         {% for r in dashboard.pivot_izlicitirano %}
         <tr class="{% if r.level == 'subtotal' %}sub{% elif r.level == 'grand' %}grand{% endif %}">
           <td>{{ r.sumarija }}</td><td>{{ r.vrsta_drva }}</td>
-          {% for k in dashboard.kds_columns %}<td class="num">{{ "%.2f"|format(r.values[k]) }}</td>{% endfor %}
+          {% for k in dashboard.kds_columns %}<td class="num">{{ "%.2f"|format(r['values'][k]) }}</td>{% endfor %}
           <td class="num">{{ "%.2f"|format(r.total) }}</td>
         </tr>
         {% endfor %}
@@ -419,17 +419,17 @@
   </div>
 
   <div class="card">
-    <h3>Detaljno (SVE) — prodano, za odabrane filtere</h3>
-    <p class="muted">Ovdje možeš upisati “Vrijednost na p.s.” (ručno) po retku; €/m3 na p.s. računa se automatski.</p>
+    <h3>Detaljno (SVE) â€” prodano, za odabrane filtere</h3>
+    <p class="muted">Ovdje moĹľeĹˇ upisati â€śVrijednost na p.s.â€ť (ruÄŤno) po retku; â‚¬/m3 na p.s. raÄŤuna se automatski.</p>
     {% if prodano %}
     <div class="table-wrap">
     <table>
       <thead>
         <tr>
-          <th>Nadm.br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
-          <th class="num">Količina m3</th><th class="num">Početna €</th><th class="num">Početna €/m3</th><th class="num">% iznad</th>
-          <th class="num">Izlicitirano €</th><th class="num">Izlicit. €/m3</th><th>Kupac</th><th>OIB</th>
-          <th class="num">Vrijednost na p.s. €</th><th class="num">€/m3 na p.s.</th><th>Spremi</th>
+          <th>Nadm.br.</th><th>RB</th><th>Ĺ umarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>StovariĹˇte</th>
+          <th class="num">KoliÄŤina m3</th><th class="num">PoÄŤetna â‚¬</th><th class="num">PoÄŤetna â‚¬/m3</th><th class="num">% iznad</th>
+          <th class="num">Izlicitirano â‚¬</th><th class="num">Izlicit. â‚¬/m3</th><th>Kupac</th><th>OIB</th>
+          <th class="num">Vrijednost na p.s. â‚¬</th><th class="num">â‚¬/m3 na p.s.</th><th>Spremi</th>
         </tr>
       </thead>
       <tbody>
@@ -466,3 +466,4 @@
   {% endif %}
 </body>
 </html>
+
