@@ -123,7 +123,7 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
             objava_path = item["objava_path"]
             zapisnik_path = item["zapisnik_path"]
             existing = get_nadmetanje_by_key(conn, godina, broj)
-            if existing and not confirm_overwrite:
+            if existing and not confirm_overwrite and existing["status"] != "greska":
                 summary["za_potvrdu"].append({"godina": godina, "broj_nadmetanja": broj})
                 results.append({"godina": godina, "broj_nadmetanja": broj, "status": "preskoceno", "poruka": "Nadmetanje vec postoji; potreban je ponovni uvoz s potvrdom."})
                 summary["preskoceno"] += 1
@@ -228,16 +228,20 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                 else:
                     nadmetanje_id = insert_nadmetanje_log(conn, base_record, commit=False)
 
+                seen_prod: set[tuple[int, str]] = set()
                 for prod in parsed.prodano:
                     notice = _find_notice_for_group(parsed.notice_groups, prod.rb)
                     if notice is None:
                         raise ParseError(f"Grupa {prod.rb} iz zapisnika nema par u objavi.")
+                    key = (notice.rb, notice.sumarija)
+                    if key in seen_prod:
+                        continue
+                    seen_prod.add(key)
                     izlicitirano_eur = _izlicitirano(prod)
                     winner = prod.winner
                     izlicitirano_eur_m3 = None
                     if izlicitirano_eur is not None and notice.kolicina_m3:
                         izlicitirano_eur_m3 = round(izlicitirano_eur / notice.kolicina_m3, 2)
-                    key = (notice.rb, notice.sumarija)
                     kept = manual.get(key, {})
                     insert_grupa_prodana(
                         conn,
@@ -265,8 +269,13 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                         },
                     )
 
+                seen_neprod: set[tuple[int, str]] = set()
                 for notice in parsed.neprodano:
-                    kept_n = manual_neprodane.get((notice.rb, notice.sumarija), {})
+                    nkey = (notice.rb, notice.sumarija)
+                    if nkey in seen_neprod:
+                        continue
+                    seen_neprod.add(nkey)
+                    kept_n = manual_neprodane.get(nkey, {})
                     insert_grupa_neprodana(
                         conn,
                         nadmetanje_id,

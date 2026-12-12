@@ -149,7 +149,7 @@ def fetch_new_auctions(
             broj_hint = item.get("broj_nadmetanja")
             if godina_hint and broj_hint:
                 existing = get_nadmetanje_by_key(conn, int(godina_hint), str(broj_hint))
-                if existing:
+                if existing and existing["status"] not in {"greska"}:
                     continue
             try:
                 page = http.get(item["url"])
@@ -275,7 +275,7 @@ def import_portal_auction(
                 "summary": {"uvezeno": 0, "preskoceno": 0, "greska": 1, "nema_ogulin_podataka": 0, "za_potvrdu": []},
             }
 
-        if existing and not confirm_overwrite:
+        if existing and not confirm_overwrite and existing["status"] != "greska":
             return {
                 "results": [
                     {
