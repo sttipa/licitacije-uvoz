@@ -125,7 +125,7 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
             existing = get_nadmetanje_by_key(conn, godina, broj)
             if existing and not confirm_overwrite and existing["status"] != "greska":
                 summary["za_potvrdu"].append({"godina": godina, "broj_nadmetanja": broj})
-                results.append({"godina": godina, "broj_nadmetanja": broj, "status": "preskoceno", "poruka": "Nadmetanje vec postoji; potreban je ponovni uvoz s potvrdom."})
+                results.append({"godina": godina, "broj_nadmetanja": broj, "status": "preskoceno", "poruka": "Nadmetanje već postoji; potreban je ponovni uvoz s potvrdom."})
                 summary["preskoceno"] += 1
                 continue
 
@@ -134,8 +134,8 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                 parsed = parse_auction(objava_path, zapisnik_path)
             except ParseError as exc:
                 msg = str(exc)
-                # Objave bez Ogulin sekcije su valjan slucaj (FR-5): ne diramo postojeci zapis.
-                if "nije pronadena ni jedna" in msg and "Ogulin" in msg:
+                # Objave bez Ogulin sekcije su valjan slučaj (FR-5): ne diramo postojeći zapis.
+                if ("nije pronađena ni jedna" in msg or "nije pronadena ni jedna" in msg) and "Ogulin" in msg:
                     _begin()
                     try:
                         record = {
@@ -161,7 +161,7 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                     summary["nema_ogulin_podataka"] += 1
                     continue
 
-                # Na parse gresci ne diramo postojece ispravne podatke; biljezimo gresku samo za novi zapis.
+                # Na parse grešci ne diramo postojeće ispravne podatke; bilježimo grešku samo za novi zapis.
                 if existing:
                     results.append({"godina": godina, "broj_nadmetanja": broj, "status": "greska", "poruka": f"Parsiranje nije uspjelo, postojeci podaci nisu mijenjani: {exc}"})
                     summary["greska"] += 1
@@ -302,7 +302,7 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                 summary["uvezeno"] += 1
             except Exception as exc:
                 conn.rollback()
-                # Kod neocekivane greske pri spremanju: ne ostavljamo djelomicne podatke.
+                # Kod neočekivane greške pri spremanju: ne ostavljamo djelomične podatke.
                 _begin()
                 try:
                     record = {
@@ -313,7 +313,7 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                         "status": "greska",
                         "pdf_objava_putanja": None,
                         "pdf_zapisnik_putanja": None,
-                        "napomena": f"Greska pri spremanju: {exc}",
+                        "napomena": f"Greška pri spremanju: {exc}",
                     }
                     existing2 = get_nadmetanje_by_key(conn, godina, broj)
                     if existing2:
@@ -324,7 +324,7 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                     conn.commit()
                 except Exception:
                     conn.rollback()
-                results.append({"godina": godina, "broj_nadmetanja": broj, "status": "greska", "poruka": f"Greska pri spremanju: {exc}"})
+                results.append({"godina": godina, "broj_nadmetanja": broj, "status": "greska", "poruka": f"Greška pri spremanju: {exc}"})
                 summary["greska"] += 1
     finally:
         conn.close()

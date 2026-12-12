@@ -282,7 +282,7 @@ def import_portal_auction(
                         "godina": int(godina),
                         "broj_nadmetanja": str(broj),
                         "status": "preskoceno",
-                        "poruka": "Nadmetanje vec postoji; potreban je ponovni uvoz s potvrdom.",
+                        "poruka": "Nadmetanje već postoji; potreban je ponovni uvoz s potvrdom.",
                     }
                 ],
                 "summary": {

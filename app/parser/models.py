@@ -10,7 +10,7 @@ from typing import List, Optional
 
 
 class ParseError(Exception):
-    """Greska pri parsiranju PDF-a (necitljiv ili nekompletan ulaz)."""
+    """Greška pri parsiranju PDF-a (nečitljiv ili nekompletan ulaz)."""
 
 
 @dataclass

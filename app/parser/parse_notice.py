@@ -208,7 +208,7 @@ def parse_objava(pdf_path: str) -> List[NoticeGroup]:
 
     if not raw_rows:
         raise ParseError(
-            f"U objavi {path.name} nije pronadena ni jedna UŠP Ogulin grupa."
+            f"U objavi {path.name} nije pronađena ni jedna UŠP Ogulin grupa."
         )
 
     groups: List[NoticeGroup] = []
@@ -224,7 +224,7 @@ def parse_objava(pdf_path: str) -> List[NoticeGroup]:
             )
         if kolicina <= 0:
             raise ParseError(
-                f"Objava {path.name}: {label} ima neispravnu kolicinu {kolicina!r}."
+                f"Objava {path.name}: {label} ima neispravnu količinu {kolicina!r}."
             )
         groups.append(
             NoticeGroup(
