@@ -18,7 +18,7 @@ DEFAULT_TIMEOUT = 15.0
 USER_AGENT = "licitacije-ogulin/1.0"
 
 _AUCTION_HREF_RE = re.compile(
-    r'href="(?P<href>prikaz\.asp\?kljucnaRijec=(?P<key>[^"&]+))"[^>]*>\s*(?P<title>[^<]+)',
+    r'href="(?P<href>[^"]*(?:prikaz|javnipoziv)\.asp\?kljucnaRijec=(?P<key>[^"&]+))"[^>]*>\s*(?P<title>[^<]+)',
     re.IGNORECASE,
 )
 _PDF_HREF_RE = re.compile(
@@ -120,12 +120,37 @@ def fetch_new_auctions(
     conn = get_connection(db_path)
     http, owns = _client(client)
     try:
-        resp = http.get(base_url)
-        resp.raise_for_status()
-        candidates = parse_portal_list(resp.text, base_url=base_url)
-        new_items: list[dict[str, Any]] = []
+        pages = [base_url, urljoin(base_url, "indexArhivaNadmetanja.asp")]
+        candidates: list[dict[str, Any]] = []
         errors: list[str] = []
+        seen_keys: set[str] = set()
+        fetched_any_page = False
+        for page_url in pages:
+            try:
+                resp = http.get(page_url)
+                resp.raise_for_status()
+            except Exception as exc:  # noqa: BLE001
+                if page_url == base_url:
+                    errors.append(f"Provjera portala nije uspjela ({page_url}): {exc}")
+                continue
+            fetched_any_page = True
+            for item in parse_portal_list(resp.text, base_url=page_url):
+                if item["key"] in seen_keys:
+                    continue
+                seen_keys.add(item["key"])
+                candidates.append(item)
+
+        if not fetched_any_page:
+            return {"items": [], "errors": errors}
+
+        new_items: list[dict[str, Any]] = []
         for item in candidates:
+            godina_hint = item.get("godina")
+            broj_hint = item.get("broj_nadmetanja")
+            if godina_hint and broj_hint:
+                existing = get_nadmetanje_by_key(conn, int(godina_hint), str(broj_hint))
+                if existing:
+                    continue
             try:
                 page = http.get(item["url"])
                 page.raise_for_status()
@@ -133,8 +158,8 @@ def fetch_new_auctions(
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{item.get('title') or item.get('key')}: {exc}")
                 continue
-            godina = details.get("godina") or item.get("godina")
-            broj = details.get("broj_nadmetanja") or item.get("broj_nadmetanja")
+            godina = details.get("godina") or godina_hint
+            broj = details.get("broj_nadmetanja") or broj_hint
             item_out = {**item, **details, "godina": godina, "broj_nadmetanja": broj}
             if not godina or not broj:
                 continue
@@ -149,8 +174,6 @@ def fetch_new_auctions(
                 item_out["poruka"] = ""
             new_items.append(item_out)
         return {"items": new_items, "errors": errors}
-    except Exception as exc:  # noqa: BLE001
-        return {"items": [], "errors": [f"Provjera portala nije uspjela: {exc}"]}
     finally:
         conn.close()
         if owns:
