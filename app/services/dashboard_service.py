@@ -1,0 +1,91 @@
+﻿from __future__ import annotations
+from typing import Any
+
+def _num(v):
+    return float(v) if v is not None else 0.0
+
+def _r2(v):
+    return round(v + 1e-12, 2)
+
+def build_dashboard(prodano: list[dict[str, Any]], neprodano: list[dict[str, Any]]) -> dict[str, Any]:
+    # totals (prodano) - pondered % = (sum izlicitirano / sum pocetna - 1)*100
+    sum_kol = sum(_num(r.get('kolicina_m3')) for r in prodano)
+    sum_poc = sum(_num(r.get('pocetna_eur')) for r in prodano)
+    sum_izl = sum(_num(r.get('izlicitirano_eur')) for r in prodano)
+    sum_ps = sum(_num(r.get('franko_sumska_cesta_ukupno')) for r in prodano)
+    pondered_pct = ((sum_izl / sum_poc - 1) * 100) if sum_poc else None
+
+    totals = {
+        'kolicina_m3': _r2(sum_kol),
+        'pocetna_eur': _r2(sum_poc),
+        'izlicitirano_eur': _r2(sum_izl),
+        'pondered_pct': round(pondered_pct, 4) if pondered_pct is not None else None,
+        'vrijednost_ps': _r2(sum_ps),
+        'razlika_lic_ps': _r2(sum_izl - sum_ps),
+    }
+
+    # pivot by kupac (like Excel pivot 0)
+    by_kupac: dict[str, dict[str, float]] = {}
+    for r in prodano:
+        kupac = (r.get('kupac_naziv') or '(bez kupca)').strip() or '(bez kupca)'
+        a = by_kupac.setdefault(kupac, {'kolicina_m3':0.0,'vrijednost_ps':0.0,'izlicitirano_eur':0.0})
+        a['kolicina_m3'] += _num(r.get('kolicina_m3'))
+        a['vrijednost_ps'] += _num(r.get('franko_sumska_cesta_ukupno'))
+        a['izlicitirano_eur'] += _num(r.get('izlicitirano_eur'))
+    pivot_kupac = []
+    for kupac, a in sorted(by_kupac.items()):
+        razlika = a['izlicitirano_eur'] - a['vrijednost_ps']
+        razlika_m3 = (razlika / a['kolicina_m3']) if a['kolicina_m3'] else None
+        pivot_kupac.append({
+            'kupac': kupac,
+            'kolicina_m3': _r2(a['kolicina_m3']),
+            'vrijednost_ps': _r2(a['vrijednost_ps']),
+            'izlicitirano_eur': _r2(a['izlicitirano_eur']),
+            'razlika_lic_ps': _r2(razlika),
+            'razlika_m3': _r2(razlika_m3) if razlika_m3 is not None else None,
+        })
+
+    # pivot sumarija x vrsta drva x KDS (kolicina / izlicitirano)
+    # collect KDS columns
+    kds_set = sorted({(r.get('kds') or '').strip() for r in prodano if (r.get('kds') or '').strip()})
+    # build nested
+    def build_matrix(value_field: str):
+        rows: dict[tuple[str,str], dict[str,float]] = {}
+        for r in prodano:
+            sumarija = (r.get('sumarija') or '').strip()
+            vrsta = (r.get('vrsta_drva') or '').strip()
+            kds = (r.get('kds') or '').strip()
+            key = (sumarija, vrsta)
+            row = rows.setdefault(key, {k:0.0 for k in kds_set})
+            row.setdefault(kds, 0.0)
+            row[kds] = row.get(kds, 0.0) + _num(r.get(value_field))
+        out = []
+        # group by sumarija with subtotals
+        by_sum: dict[str, list[tuple[str,dict[str,float]]]] = {}
+        for (sumarija, vrsta), vals in rows.items():
+            by_sum.setdefault(sumarija, []).append((vrsta, vals))
+        grand = {k:0.0 for k in kds_set}
+        for sumarija in sorted(by_sum.keys()):
+            items = sorted(by_sum[sumarija], key=lambda x: x[0])
+            sub = {k:0.0 for k in kds_set}
+            for vrsta, vals in items:
+                row_total = sum(vals.get(k,0.0) for k in kds_set)
+                for k in kds_set:
+                    sub[k] += vals.get(k,0.0)
+                    grand[k] += vals.get(k,0.0)
+                out.append({'level':'row','sumarija':sumarija,'vrsta_drva':vrsta,'values':{k:_r2(vals.get(k,0.0)) for k in kds_set}, 'total':_r2(row_total)})
+            out.append({'level':'subtotal','sumarija':sumarija,'vrsta_drva':'Ukupno','values':{k:_r2(sub[k]) for k in kds_set}, 'total':_r2(sum(sub.values()))})
+        out.append({'level':'grand','sumarija':'UKUPNO','vrsta_drva':'','values':{k:_r2(grand[k]) for k in kds_set}, 'total':_r2(sum(grand.values()))})
+        return out
+
+    pivot_kolicina = build_matrix('kolicina_m3')
+    pivot_izlicitirano = build_matrix('izlicitirano_eur')
+
+    return {
+        'totals': totals,
+        'pivot_kupac': pivot_kupac,
+        'pivot_kolicina': pivot_kolicina,
+        'pivot_izlicitirano': pivot_izlicitirano,
+        'kds_columns': kds_set,
+        'neprodano_count': len(neprodano),
+    }

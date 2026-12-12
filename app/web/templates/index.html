@@ -1,50 +1,71 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="hr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nadmetanja Ogulin</title>
   <style>
-    body { font-family: Arial, sans-serif; margin: 24px; color: #1f2937; }
+    body { font-family: Arial, sans-serif; margin: 20px; color: #1f2937; background:#f8fafc; }
     h1 { margin-bottom: 4px; }
-    h2 { margin-top: 28px; margin-bottom: 8px; }
+    h2 { margin-top: 24px; margin-bottom: 8px; }
+    h3 { margin: 18px 0 8px; }
     .muted { color: #6b7280; margin-top: 0; }
-    table { border-collapse: collapse; width: 100%; margin-top: 12px; }
-    th, td { border: 1px solid #d1d5db; padding: 8px; font-size: 13px; text-align: left; vertical-align: top; }
-    th { background: #f3f4f6; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; background:#fff; }
+    th, td { border: 1px solid #d1d5db; padding: 6px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+    th { background: #f3f4f6; position: sticky; top: 0; }
+    .num { text-align: right; white-space: nowrap; }
     .status { font-weight: 600; }
-    .empty { margin-top: 16px; padding: 12px; background: #f9fafb; border: 1px solid #e5e7eb; }
-    form { margin-top: 12px; }
-    select, button, input[type=text] { padding: 6px 10px; }
+    .empty { margin-top: 12px; padding: 12px; background: #fff; border: 1px solid #e5e7eb; }
+    form { margin: 0; }
+    select, button, input[type=text] { padding: 6px 10px; font-size: 13px; }
     input[type=text] { width: min(720px, 100%); }
     .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
-    .card { border: 1px solid #e5e7eb; background: #fafafa; padding: 12px; margin-top: 16px; }
-    .tabs { margin-top: 12px; display: flex; gap: 8px; }
-    .tab { padding: 8px 12px; border: 1px solid #d1d5db; background: #fff; text-decoration: none; color: #1f2937; }
+    .card { border: 1px solid #e5e7eb; background: #fff; padding: 14px; margin-top: 16px; border-radius: 6px; }
+    .tabs { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab { padding: 8px 12px; border: 1px solid #d1d5db; background: #fff; text-decoration: none; color: #1f2937; border-radius: 4px; }
     .tab.active { background: #1f2937; color: #fff; border-color: #1f2937; }
     .ok { color: #166534; }
     .warn { color: #92400e; }
     .err { color: #991b1b; }
     ul { margin: 8px 0 0 20px; }
+    .nav { display:flex; gap:8px; margin: 14px 0 18px; flex-wrap:wrap; }
+    .nav a { padding:10px 16px; border:1px solid #9ca3af; background:#fff; color:#111827; text-decoration:none; border-radius:6px; font-weight:600; }
+    .nav a.active { background:#0f766e; color:#fff; border-color:#0f766e; }
+    .kpi { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    .kpi .box { border:1px solid #d1d5db; background:#f9fafb; padding:10px 12px; border-radius:6px; min-width:160px; }
+    .kpi .label { font-size:12px; color:#6b7280; }
+    .kpi .value { font-size:20px; font-weight:700; margin-top:4px; }
+    .sub { background:#f8fafc; font-weight:600; }
+    .grand { background:#e5e7eb; font-weight:700; }
+    .small-input { width: 110px; }
+    .inline { display:flex; gap:6px; align-items:center; }
+    .table-wrap { overflow:auto; }
   </style>
 </head>
 <body>
   <h1>Nadmetanja UŠP Ogulin</h1>
-  <p class="muted">Dnevnik uvoza (lokalna baza). Točnost podataka provjerava se prije spremanja.</p>
+  <p class="muted">Lokalna evidencija nadmetanja. Točnost podataka provjerava se prije spremanja.</p>
 
+  <div class="nav">
+    <a class="{% if active_page == 'uvoz' %}active{% endif %}" href="/?godina={{ selected_year }}">1. Uvoz i dnevnik</a>
+    <a class="{% if active_page == 'grupe' %}active{% endif %}" href="/grupe?godina={{ selected_year }}&tab=prodano">2. Grupe</a>
+    <a class="{% if active_page == 'dashboard' %}active{% endif %}" href="/dashboard?godina={{ selected_year }}">3. Dashboard (PIVOT)</a>
+  </div>
+
+  {% if active_page == 'uvoz' %}
   <div class="card">
-    <h2 style="margin-top:0">Dashboard ({{ selected_year }})</h2>
-    <div class="row" style="gap:20px;">
-      <div><strong>Uvezeno:</strong> <span class="ok">{{ summary.uvezeno }}</span></div>
-      <div><strong>Greške:</strong> <span class="err">{{ summary.greska }}</span></div>
-      <div><strong>Nema Ogulin podataka:</strong> <span class="warn">{{ summary.nema_ogulin_podataka }}</span></div>
-      <div><strong>Prodano grupa:</strong> {{ summary.prodano }}</div>
-      <div><strong>Neprodano grupa:</strong> {{ summary.neprodano }}</div>
-      <div><strong>Zapisa u dnevniku:</strong> {{ summary.logs }}</div>
+    <h2 style="margin-top:0">Sažetak ({{ selected_year }})</h2>
+    <div class="kpi">
+      <div class="box"><div class="label">Uvezeno</div><div class="value ok">{{ summary.uvezeno }}</div></div>
+      <div class="box"><div class="label">Greške</div><div class="value err">{{ summary.greska }}</div></div>
+      <div class="box"><div class="label">Nema Ogulin podataka</div><div class="value warn">{{ summary.nema_ogulin_podataka }}</div></div>
+      <div class="box"><div class="label">Prodano grupa</div><div class="value">{{ summary.prodano }}</div></div>
+      <div class="box"><div class="label">Neprodano grupa</div><div class="value">{{ summary.neprodano }}</div></div>
+      <div class="box"><div class="label">Zapisa u dnevniku</div><div class="value">{{ summary.logs }}</div></div>
     </div>
   </div>
 
-  <form method="get" action="/" class="row">
+  <form method="get" action="/" class="row" style="margin-top:14px;">
     <div>
       <label for="godina">Godina:</label><br>
       <select id="godina" name="godina">
@@ -59,7 +80,7 @@
 
   <div class="card">
     <h2 style="margin-top:0">Provjera portala HŠ</h2>
-    <p class="muted">Provjerava <code>nadmetanja.hrsume.hr</code> i prikazuje nadmetanja kojih nema u lokalnom dnevniku.</p>
+    <p class="muted">Provjerava <code>nadmetanja.hrsume.hr</code> (naslovnica + arhiva) i prikazuje nadmetanja kojih nema u lokalnom dnevniku (ili su u grešci).</p>
     <form method="post" action="/portal/provjeri">
       <input type="hidden" name="godina" value="{{ selected_year }}">
       <input type="hidden" name="tab" value="{{ tab }}">
@@ -75,6 +96,7 @@
         </ul>
       {% endif %}
       {% if portal_check["items"] %}
+        <div class="table-wrap">
         <table>
           <thead><tr><th>Godina</th><th>Broj</th><th>Naslov</th><th>Status</th><th>Akcija</th></tr></thead>
           <tbody>
@@ -98,6 +120,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
       {% elif not portal_check["errors"] %}
         <div class="empty">Nema novih nadmetanja na portalu.</div>
       {% endif %}
@@ -143,16 +166,11 @@
 
   <h2>Dnevnik uvoza</h2>
   {% if logs %}
+  <div class="table-wrap">
   <table>
     <thead>
       <tr>
-        <th>Godina</th>
-        <th>Broj</th>
-        <th>Datum provjere</th>
-        <th>Status</th>
-        <th>PDF objava</th>
-        <th>PDF zapisnik</th>
-        <th>Napomena</th>
+        <th>Godina</th><th>Broj</th><th>Datum provjere</th><th>Status</th><th>PDF objava</th><th>PDF zapisnik</th><th>Napomena</th>
       </tr>
     </thead>
     <tbody>
@@ -161,7 +179,7 @@
         <td>{{ row.godina }}</td>
         <td>{{ row.broj_nadmetanja }}</td>
         <td>{{ row.datum_provjere }}</td>
-        <td class="status">{{ row.status }}</td>
+        <td class="status {% if row.status == 'uvezeno' %}ok{% elif row.status == 'greska' %}err{% else %}warn{% endif %}">{{ row.status }}</td>
         <td>{{ row.pdf_objava_putanja or "" }}</td>
         <td>{{ row.pdf_zapisnik_putanja or "" }}</td>
         <td>{{ row.napomena or "" }}</td>
@@ -169,65 +187,282 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% else %}
   <div class="empty">Nema zapisa u dnevniku za odabranu godinu.</div>
   {% endif %}
 
-  <h2>Grupe</h2>
-  <div class="tabs">
-    <a class="tab {% if tab == 'prodano' %}active{% endif %}" href="/?godina={{ selected_year }}&tab=prodano">Prodano</a>
-    <a class="tab {% if tab == 'neprodano' %}active{% endif %}" href="/?godina={{ selected_year }}&tab=neprodano">Neprodano</a>
+  {% elif active_page == 'grupe' %}
+  <div class="card">
+    <h2 style="margin-top:0">Grupe ({{ selected_year }})</h2>
+    <form method="get" action="/grupe" class="row">
+      <div>
+        <label>Godina</label><br>
+        <select name="godina">
+          {% for y in years %}<option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Šumarija</label><br>
+        <select name="sumarija">
+          <option value="">(sve)</option>
+          {% for s in options.sumarije %}<option value="{{ s }}" {% if filters.sumarija == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Kupac</label><br>
+        <select name="kupac">
+          <option value="">(svi)</option>
+          {% for k in options.kupci %}<option value="{{ k }}" {% if filters.kupac == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>
+      </div>
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <div><button type="submit">Filtriraj</button></div>
+    </form>
+
+    <div class="kpi">
+      <div class="box"><div class="label">Količina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
+      <div class="box"><div class="label">Početno €</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
+      <div class="box"><div class="label">Izlicitirano €</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
+      <div class="box"><div class="label">Prosj. iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. €</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
+    </div>
+
+    <div class="tabs">
+      <a class="tab {% if tab == 'prodano' %}active{% endif %}" href="/grupe?godina={{ selected_year }}&tab=prodano&sumarija={{ filters.sumarija }}&kupac={{ filters.kupac }}">Prodano ({{ prodano|length }})</a>
+      <a class="tab {% if tab == 'neprodano' %}active{% endif %}" href="/grupe?godina={{ selected_year }}&tab=neprodano&sumarija={{ filters.sumarija }}&kupac={{ filters.kupac }}">Neprodano ({{ neprodano|length }})</a>
+    </div>
+
+    {% if tab == 'prodano' %}
+      {% if prodano %}
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Nadm.br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
+            <th class="num">Količina m3</th><th class="num">Početna €</th><th class="num">Početna €/m3</th><th class="num">% iznad</th>
+            <th class="num">Izlicitirano €</th><th class="num">Izlicit. €/m3</th><th>Kupac</th><th>OIB</th>
+            <th class="num">Vrijednost na p.s. €</th><th class="num">€/m3 na p.s.</th><th>Spremi</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in prodano %}
+          <tr>
+            <td>{{ g.broj_nadmetanja }}</td>
+            <td>{{ g.rb_grupa }}</td>
+            <td>{{ g.sumarija }}</td>
+            <td>{{ g.mjesto_prodaje or "" }}</td>
+            <td>{{ g.vrsta_drva or "" }}</td>
+            <td>{{ g.kds or "" }}</td>
+            <td>{{ g.stovariste or "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.kolicina_m3) if g.kolicina_m3 is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.pocetna_eur) if g.pocetna_eur is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.pocetna_eur_m3) if g.pocetna_eur_m3 is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.posto_iznad_pocetne) if g.posto_iznad_pocetne is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.izlicitirano_eur) if g.izlicitirano_eur is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.izlicitirano_eur_m3) if g.izlicitirano_eur_m3 is not none else "" }}</td>
+            <td>{{ g.kupac_naziv or "" }}</td>
+            <td>{{ g.kupac_oib or "" }}</td>
+            <td class="num">
+              <form method="post" action="/grupe/franko" class="inline">
+                <input type="hidden" name="grupa_id" value="{{ g.id }}">
+                <input type="hidden" name="godina" value="{{ selected_year }}">
+                <input type="hidden" name="tab" value="{{ tab }}">
+                <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
+                <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+                <input type="hidden" name="next_page" value="grupe">
+                <input class="small-input num" type="text" name="franko" value="{{ ('%.2f'|format(g.franko_sumska_cesta_ukupno)) if g.franko_sumska_cesta_ukupno is not none else '' }}" placeholder="0,00">
+            </td>
+            <td class="num">{% if g.franko_sumska_cesta_ukupno is not none and g.kolicina_m3 %}{{ "%.2f"|format(g.franko_sumska_cesta_ukupno / g.kolicina_m3) }}{% else %}{% endif %}</td>
+            <td><button type="submit">Spremi</button></form></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <div class="empty">Nema prodanih grupa za odabrane filtere.</div>
+      {% endif %}
+    {% else %}
+      {% if neprodano %}
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Nadm.br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th><th class="num">Količina m3</th><th class="num">Početna €</th><th class="num">Početna €/m3</th><th>Razlog</th></tr>
+        </thead>
+        <tbody>
+          {% for g in neprodano %}
+          <tr>
+            <td>{{ g.broj_nadmetanja }}</td><td>{{ g.rb_grupa }}</td><td>{{ g.sumarija }}</td><td>{{ g.mjesto_prodaje or "" }}</td>
+            <td>{{ g.vrsta_drva or "" }}</td><td>{{ g.kds or "" }}</td><td>{{ g.stovariste or "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.kolicina_m3) if g.kolicina_m3 is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.pocetna_eur) if g.pocetna_eur is not none else "" }}</td>
+            <td class="num">{{ "%.2f"|format(g.pocetna_eur_m3) if g.pocetna_eur_m3 is not none else "" }}</td>
+            <td>{{ g.razlog or "" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <div class="empty">Nema neprodanih grupa za odabrane filtere.</div>
+      {% endif %}
+    {% endif %}
+
+  {% elif active_page == 'dashboard' %}
+  <div class="card">
+    <h2 style="margin-top:0">Dashboard / Pivot ({{ selected_year }})</h2>
+    <p class="muted">Sume i prosjek (ponderirani) reagiraju na filtere. “Vrijednost na p.s.” se upisuje ručno; “€/m3 na p.s.” se računa automatski.</p>
+    <form method="get" action="/dashboard" class="row">
+      <div>
+        <label>Godina</label><br>
+        <select name="godina">
+          {% for y in years %}<option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Šumarija</label><br>
+        <select name="sumarija">
+          <option value="">(sve)</option>
+          {% for s in options.sumarije %}<option value="{{ s }}" {% if filters.sumarija == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Kupac</label><br>
+        <select name="kupac">
+          <option value="">(svi)</option>
+          {% for k in options.kupci %}<option value="{{ k }}" {% if filters.kupac == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>
+      </div>
+      <div><button type="submit">Primijeni filtere</button></div>
+    </form>
+
+    <div class="kpi">
+      <div class="box"><div class="label">Količina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
+      <div class="box"><div class="label">Početno €</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
+      <div class="box"><div class="label">Izlicitirano €</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
+      <div class="box"><div class="label">Prosj. iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. €</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
+      <div class="box"><div class="label">Razlika (lic. - p.s.) €</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
+    </div>
   </div>
 
-  {% if tab == 'prodano' %}
+  <div class="card">
+    <h3>Pivot: Kupac (sume)</h3>
+    {% if dashboard.pivot_kupac %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Kupac</th><th class="num">Količina m3</th><th class="num">Vrijednost na p.s. €</th><th class="num">Izlicitirano €</th><th class="num">Razlika (lic-ps) €</th><th class="num">Razlika €/m3</th></tr></thead>
+      <tbody>
+        {% for r in dashboard.pivot_kupac %}
+        <tr>
+          <td>{{ r.kupac }}</td>
+          <td class="num">{{ "%.2f"|format(r.kolicina_m3) }}</td>
+          <td class="num">{{ "%.2f"|format(r.vrijednost_ps) }}</td>
+          <td class="num">{{ "%.2f"|format(r.izlicitirano_eur) }}</td>
+          <td class="num">{{ "%.2f"|format(r.razlika_lic_ps) }}</td>
+          <td class="num">{% if r.razlika_m3 is not none %}{{ "%.2f"|format(r.razlika_m3) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+        <tr class="grand">
+          <td>UKUPNO</td>
+          <td class="num">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</td>
+          <td class="num">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</td>
+          <td class="num">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</td>
+          <td class="num">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</td>
+          <td class="num">{% if dashboard.totals.kolicina_m3 %}{{ "%.2f"|format(dashboard.totals.razlika_lic_ps / dashboard.totals.kolicina_m3) }}{% endif %}</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+    {% else %}<div class="empty">Nema podataka za odabrane filtere.</div>{% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Pivot: Šumarija × Vrsta drva (KDS) — Količina m3</h3>
+    {% if dashboard.pivot_kolicina %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Šumarija</th><th>Vrsta drva</th>{% for k in dashboard.kds_columns %}<th class="num">{{ k }}</th>{% endfor %}<th class="num">Ukupno</th></tr></thead>
+      <tbody>
+        {% for r in dashboard.pivot_kolicina %}
+        <tr class="{% if r.level == 'subtotal' %}sub{% elif r.level == 'grand' %}grand{% endif %}">
+          <td>{{ r.sumarija }}</td><td>{{ r.vrsta_drva }}</td>
+          {% for k in dashboard.kds_columns %}<td class="num">{{ "%.2f"|format(r.values[k]) }}</td>{% endfor %}
+          <td class="num">{{ "%.2f"|format(r.total) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<div class="empty">Nema podataka.</div>{% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Pivot: Šumarija × Vrsta drva (KDS) — Izlicitirano €</h3>
+    {% if dashboard.pivot_izlicitirano %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Šumarija</th><th>Vrsta drva</th>{% for k in dashboard.kds_columns %}<th class="num">{{ k }}</th>{% endfor %}<th class="num">Ukupno</th></tr></thead>
+      <tbody>
+        {% for r in dashboard.pivot_izlicitirano %}
+        <tr class="{% if r.level == 'subtotal' %}sub{% elif r.level == 'grand' %}grand{% endif %}">
+          <td>{{ r.sumarija }}</td><td>{{ r.vrsta_drva }}</td>
+          {% for k in dashboard.kds_columns %}<td class="num">{{ "%.2f"|format(r.values[k]) }}</td>{% endfor %}
+          <td class="num">{{ "%.2f"|format(r.total) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<div class="empty">Nema podataka.</div>{% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Detaljno (SVE) — prodano, za odabrane filtere</h3>
+    <p class="muted">Ovdje možeš upisati “Vrijednost na p.s.” (ručno) po retku; €/m3 na p.s. računa se automatski.</p>
     {% if prodano %}
+    <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>Nadmetanje</th><th>RB</th><th>Šumarija</th><th>Vrsta</th><th>Količina m3</th><th>Početna EUR</th><th>%</th><th>Izlicitirano EUR</th><th>Kupac</th><th>OIB</th></tr>
+        <tr>
+          <th>Nadm.br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
+          <th class="num">Količina m3</th><th class="num">Početna €</th><th class="num">Početna €/m3</th><th class="num">% iznad</th>
+          <th class="num">Izlicitirano €</th><th class="num">Izlicit. €/m3</th><th>Kupac</th><th>OIB</th>
+          <th class="num">Vrijednost na p.s. €</th><th class="num">€/m3 na p.s.</th><th>Spremi</th>
+        </tr>
       </thead>
       <tbody>
         {% for g in prodano %}
         <tr>
-          <td>{{ g.broj_nadmetanja }}</td>
-          <td>{{ g.rb_grupa }}</td>
-          <td>{{ g.sumarija }}</td>
-          <td>{{ g.vrsta_drva or "" }}</td>
-          <td>{{ g.kolicina_m3 or "" }}</td>
-          <td>{{ g.pocetna_eur or "" }}</td>
-          <td>{{ g.posto_iznad_pocetne or "" }}</td>
-          <td>{{ g.izlicitirano_eur or "" }}</td>
-          <td>{{ g.kupac_naziv or "" }}</td>
-          <td>{{ g.kupac_oib or "" }}</td>
+          <td>{{ g.broj_nadmetanja }}</td><td>{{ g.rb_grupa }}</td><td>{{ g.sumarija }}</td><td>{{ g.mjesto_prodaje or "" }}</td>
+          <td>{{ g.vrsta_drva or "" }}</td><td>{{ g.kds or "" }}</td><td>{{ g.stovariste or "" }}</td>
+          <td class="num">{{ "%.2f"|format(g.kolicina_m3) if g.kolicina_m3 is not none else "" }}</td>
+          <td class="num">{{ "%.2f"|format(g.pocetna_eur) if g.pocetna_eur is not none else "" }}</td>
+          <td class="num">{{ "%.2f"|format(g.pocetna_eur_m3) if g.pocetna_eur_m3 is not none else "" }}</td>
+          <td class="num">{{ "%.2f"|format(g.posto_iznad_pocetne) if g.posto_iznad_pocetne is not none else "" }}</td>
+          <td class="num">{{ "%.2f"|format(g.izlicitirano_eur) if g.izlicitirano_eur is not none else "" }}</td>
+          <td class="num">{{ "%.2f"|format(g.izlicitirano_eur_m3) if g.izlicitirano_eur_m3 is not none else "" }}</td>
+          <td>{{ g.kupac_naziv or "" }}</td><td>{{ g.kupac_oib or "" }}</td>
+          <td class="num">
+            <form method="post" action="/grupe/franko" class="inline">
+              <input type="hidden" name="grupa_id" value="{{ g.id }}">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="tab" value="prodano">
+              <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
+              <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+              <input type="hidden" name="next_page" value="dashboard">
+              <input class="small-input num" type="text" name="franko" value="{{ ('%.2f'|format(g.franko_sumska_cesta_ukupno)) if g.franko_sumska_cesta_ukupno is not none else '' }}" placeholder="0,00">
+          </td>
+          <td class="num">{% if g.franko_sumska_cesta_ukupno is not none and g.kolicina_m3 %}{{ "%.2f"|format(g.franko_sumska_cesta_ukupno / g.kolicina_m3) }}{% else %}{% endif %}</td>
+          <td><button type="submit">Spremi</button></form></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
-    {% else %}
-    <div class="empty">Nema prodanih grupa za odabranu godinu.</div>
-    {% endif %}
-  {% else %}
-    {% if neprodano %}
-    <table>
-      <thead>
-        <tr><th>Nadmetanje</th><th>RB</th><th>Šumarija</th><th>Vrsta</th><th>Količina m3</th><th>Početna EUR</th><th>Razlog</th></tr>
-      </thead>
-      <tbody>
-        {% for g in neprodano %}
-        <tr>
-          <td>{{ g.broj_nadmetanja }}</td>
-          <td>{{ g.rb_grupa }}</td>
-          <td>{{ g.sumarija }}</td>
-          <td>{{ g.vrsta_drva or "" }}</td>
-          <td>{{ g.kolicina_m3 or "" }}</td>
-          <td>{{ g.pocetna_eur or "" }}</td>
-          <td>{{ g.razlog or "" }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <div class="empty">Nema neprodanih grupa za odabranu godinu.</div>
-    {% endif %}
+    </div>
+    {% else %}<div class="empty">Nema prodanih grupa za odabrane filtere.</div>{% endif %}
+  </div>
   {% endif %}
 </body>
 </html>

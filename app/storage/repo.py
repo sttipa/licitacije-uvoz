@@ -218,3 +218,81 @@ def list_neprodane_grupe(conn: sqlite3.Connection, godina: int) -> list[dict[str
         (int(godina),),
     )
     return [dict(row) for row in cur.fetchall()]
+
+
+def list_prodane_filtered(
+    conn: sqlite3.Connection,
+    godina: int,
+    sumarija: str | None = None,
+    kupac: str | None = None,
+) -> list[dict[str, Any]]:
+    q = """
+        SELECT n.godina, n.broj_nadmetanja, g.*
+        FROM grupe_prodane g
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE n.godina = ?
+    """
+    params: list[Any] = [int(godina)]
+    if sumarija:
+        q += " AND g.sumarija = ?"
+        params.append(sumarija)
+    if kupac:
+        q += " AND COALESCE(g.kupac_naziv, '') = ?"
+        params.append(kupac)
+    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija"
+    cur = conn.execute(q, params)
+    return [dict(row) for row in cur.fetchall()]
+
+
+def list_neprodane_filtered(
+    conn: sqlite3.Connection,
+    godina: int,
+    sumarija: str | None = None,
+) -> list[dict[str, Any]]:
+    q = """
+        SELECT n.godina, n.broj_nadmetanja, g.*
+        FROM grupe_neprodane g
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE n.godina = ?
+    """
+    params: list[Any] = [int(godina)]
+    if sumarija:
+        q += " AND g.sumarija = ?"
+        params.append(sumarija)
+    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija"
+    cur = conn.execute(q, params)
+    return [dict(row) for row in cur.fetchall()]
+
+
+def list_filter_options(conn: sqlite3.Connection, godina: int) -> dict[str, list[str]]:
+    sumarije = conn.execute(
+        """
+        SELECT DISTINCT sumarija FROM (
+            SELECT g.sumarija FROM grupe_prodane g JOIN nadmetanja n ON n.id=g.nadmetanje_id WHERE n.godina = ?
+            UNION
+            SELECT g.sumarija FROM grupe_neprodane g JOIN nadmetanja n ON n.id=g.nadmetanje_id WHERE n.godina = ?
+        ) WHERE sumarija IS NOT NULL AND sumarija != '' ORDER BY sumarija
+        """,
+        (int(godina), int(godina)),
+    ).fetchall()
+    kupci = conn.execute(
+        """
+        SELECT DISTINCT g.kupac_naziv AS kupac
+        FROM grupe_prodane g JOIN nadmetanja n ON n.id=g.nadmetanje_id
+        WHERE n.godina = ? AND g.kupac_naziv IS NOT NULL AND g.kupac_naziv != ''
+        ORDER BY kupac
+        """,
+        (int(godina),),
+    ).fetchall()
+    return {
+        "sumarije": [r["sumarija"] for r in sumarije],
+        "kupci": [r["kupac"] for r in kupci],
+    }
+
+
+def update_prodana_franko(conn: sqlite3.Connection, grupa_id: int, franko: float | None) -> None:
+    conn.execute(
+        "UPDATE grupe_prodane SET franko_sumska_cesta_ukupno = ? WHERE id = ?",
+        (franko, int(grupa_id)),
+    )
+    conn.commit()

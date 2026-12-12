@@ -344,3 +344,45 @@ def get_groups_overview(data_dir: str | Path = "data", godina: int | None = None
         }
     finally:
         conn.close()
+
+
+def get_dashboard_data(
+    data_dir: str | Path = "data",
+    godina: int | None = None,
+    *,
+    sumarija: str | None = None,
+    kupac: str | None = None,
+) -> dict[str, Any]:
+    from app.services.dashboard_service import build_dashboard
+    from app.storage.repo import list_filter_options, list_neprodane_filtered, list_prodane_filtered
+
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    try:
+        year = int(godina) if godina is not None else __import__("datetime").datetime.now().year
+        prodano = list_prodane_filtered(conn, year, sumarija=sumarija or None, kupac=kupac or None)
+        # neprodano ne filtriramo po kupcu (nema kupca), samo sumarija
+        neprodano = list_neprodane_filtered(conn, year, sumarija=sumarija or None)
+        options = list_filter_options(conn, year)
+        dashboard = build_dashboard(prodano, neprodano)
+        return {
+            "godina": year,
+            "prodano": prodano,
+            "neprodano": neprodano,
+            "options": options,
+            "dashboard": dashboard,
+            "filters": {"sumarija": sumarija or "", "kupac": kupac or ""},
+        }
+    finally:
+        conn.close()
+
+
+def save_franko(data_dir: str | Path, grupa_id: int, franko: float | None) -> None:
+    from app.storage.repo import update_prodana_franko
+
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    try:
+        update_prodana_franko(conn, grupa_id, franko)
+    finally:
+        conn.close()
