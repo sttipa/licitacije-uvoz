@@ -55,18 +55,18 @@
     </form>
 
     {% if portal_check %}
-      {% if portal_check.errors %}
+      {% if portal_check["errors"] %}
         <ul>
-          {% for e in portal_check.errors %}
+          {% for e in portal_check["errors"] %}
             <li class="err">{{ e }}</li>
           {% endfor %}
         </ul>
       {% endif %}
-      {% if portal_check.items %}
+      {% if portal_check["items"] %}
         <table>
           <thead><tr><th>Godina</th><th>Broj</th><th>Naslov</th><th>Status</th><th>Akcija</th></tr></thead>
           <tbody>
-            {% for item in portal_check.items %}
+            {% for item in portal_check["items"] %}
             <tr>
               <td>{{ item.godina or "" }}</td>
               <td>{{ item.broj_nadmetanja or "" }}</td>
@@ -86,7 +86,7 @@
             {% endfor %}
           </tbody>
         </table>
-      {% elif not portal_check.errors %}
+      {% elif not portal_check["errors"] %}
         <div class="empty">Nema novih nadmetanja na portalu.</div>
       {% endif %}
     {% endif %}
