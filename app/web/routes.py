@@ -33,6 +33,17 @@ def _render_dashboard(
     all_logs = get_import_log(data_dir=_data_dir(request), godina=None)
     years = sorted({row["godina"] for row in all_logs} | {selected_year}, reverse=True)
     overview = get_groups_overview(data_dir=_data_dir(request), godina=selected_year)
+    status_counts = {"uvezeno": 0, "greska": 0, "nema_ogulin_podataka": 0, "preskoceno": 0}
+    for row in logs:
+        status = row.get("status")
+        if status in status_counts:
+            status_counts[status] += 1
+    summary = {
+        "logs": len(logs),
+        "prodano": len(overview["prodano"]),
+        "neprodano": len(overview["neprodano"]),
+        **status_counts,
+    }
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -46,6 +57,7 @@ def _render_dashboard(
             "import_result": import_result,
             "source_dir": source_dir,
             "portal_check": portal_check,
+            "summary": summary,
         },
     )
 

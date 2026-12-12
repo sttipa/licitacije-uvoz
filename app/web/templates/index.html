@@ -32,6 +32,18 @@
   <h1>Nadmetanja UŠP Ogulin</h1>
   <p class="muted">Dnevnik uvoza (lokalna baza). Točnost podataka provjerava se prije spremanja.</p>
 
+  <div class="card">
+    <h2 style="margin-top:0">Dashboard ({{ selected_year }})</h2>
+    <div class="row" style="gap:20px;">
+      <div><strong>Uvezeno:</strong> <span class="ok">{{ summary.uvezeno }}</span></div>
+      <div><strong>Greške:</strong> <span class="err">{{ summary.greska }}</span></div>
+      <div><strong>Nema Ogulin podataka:</strong> <span class="warn">{{ summary.nema_ogulin_podataka }}</span></div>
+      <div><strong>Prodano grupa:</strong> {{ summary.prodano }}</div>
+      <div><strong>Neprodano grupa:</strong> {{ summary.neprodano }}</div>
+      <div><strong>Zapisa u dnevniku:</strong> {{ summary.logs }}</div>
+    </div>
+  </div>
+
   <form method="get" action="/" class="row">
     <div>
       <label for="godina">Godina:</label><br>
