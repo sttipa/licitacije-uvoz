@@ -46,8 +46,55 @@
   </form>
 
   <div class="card">
+    <h2 style="margin-top:0">Provjera portala HŠ</h2>
+    <p class="muted">Provjerava <code>nadmetanja.hrsume.hr</code> i prikazuje nadmetanja kojih nema u lokalnom dnevniku.</p>
+    <form method="post" action="/portal/provjeri">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <button type="submit">Provjeri portal</button>
+    </form>
+
+    {% if portal_check %}
+      {% if portal_check.errors %}
+        <ul>
+          {% for e in portal_check.errors %}
+            <li class="err">{{ e }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      {% if portal_check.items %}
+        <table>
+          <thead><tr><th>Godina</th><th>Broj</th><th>Naslov</th><th>Status</th><th>Akcija</th></tr></thead>
+          <tbody>
+            {% for item in portal_check.items %}
+            <tr>
+              <td>{{ item.godina or "" }}</td>
+              <td>{{ item.broj_nadmetanja or "" }}</td>
+              <td>{{ item.title }}</td>
+              <td class="{% if item.status == 'novo' %}ok{% else %}warn{% endif %}">{{ item.poruka or item.status }}</td>
+              <td>
+                {% if item.status == 'novo' %}
+                <form method="post" action="/portal/uvezi" style="margin:0;">
+                  <input type="hidden" name="godina" value="{{ selected_year }}">
+                  <input type="hidden" name="tab" value="{{ tab }}">
+                  <input type="hidden" name="portal_key" value="{{ item.key }}">
+                  <button type="submit">Uvezi</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% elif not portal_check.errors %}
+        <div class="empty">Nema novih nadmetanja na portalu.</div>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="card">
     <h2 style="margin-top:0">Uvoz iz lokalne mape</h2>
-    <p class="muted">Odaberi mapu s PDF datotekama (objave i zapisnici). PDF-ovi se kopiraju u lokalni `data_dir/pdfs/&lt;godina&gt;/&lt;broj&gt;/`.</p>
+    <p class="muted">Odaberi mapu s PDF datotekama (objave i zapisnici). PDF-ovi se kopiraju u lokalni <code>data_dir/pdfs/&lt;godina&gt;/&lt;broj&gt;/</code>.</p>
     <form method="post" action="/import-lokalni">
       <input type="hidden" name="godina" value="{{ selected_year }}">
       <input type="hidden" name="tab" value="{{ tab }}">
@@ -74,7 +121,7 @@
         <ul>
           {% for r in import_result.results %}
             <li class="{% if r.status == 'uvezeno' %}ok{% elif r.status == 'greska' %}err{% else %}warn{% endif %}">
-              {{ r.godina or "" }}{% if r.broj_nadmetanja %}-{{ r.broj_nadmetanja }}{% endif %} — {{ r.status }} — {{ r.poruka }}
+              {{ r.godina or "" }}{% if r.broj_nadmetanja %}-{{ r.broj_nadmetanja }}{% endif %} - {{ r.status }} - {{ r.poruka }}
             </li>
           {% endfor %}
         </ul>
