@@ -164,7 +164,7 @@ def fetch_new_auctions(
             if not godina or not broj:
                 continue
             existing = get_nadmetanje_by_key(conn, int(godina), str(broj))
-            if existing:
+            if existing and existing["status"] != "greska":
                 continue
             if not item_out.get("objava_url") or not item_out.get("zapisnik_url"):
                 item_out["status"] = "nije_spremno"
