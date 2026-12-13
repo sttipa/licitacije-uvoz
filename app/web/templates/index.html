@@ -77,6 +77,7 @@
     </div>
     <input type="hidden" name="tab" value="{{ tab }}">
     <div><button type="submit">Prikaži</button></div>
+    <div><a class="tab" href="/?godina={{ selected_year }}">Očisti filtere</a></div>
   </form>
 
   <div class="card">
@@ -219,6 +220,7 @@
       </div>
       <input type="hidden" name="tab" value="{{ tab }}">
       <div><button type="submit">Filtriraj</button></div>
+      <div><a class="tab" href="/grupe?godina={{ selected_year }}&tab={{ tab }}">Očisti filtere</a></div>
     </form>
 
     <div class="kpi">
@@ -362,6 +364,7 @@
         </select>
       </div>
       <div><button type="submit">Primijeni filtere</button></div>
+      <div><a class="tab" href="/dashboard?godina={{ selected_year }}">Očisti filtere</a></div>
     </form>
 
     <div class="kpi">
