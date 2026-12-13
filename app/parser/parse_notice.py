@@ -133,17 +133,32 @@ def _parse_ogulin_page(page, warnings: List[str]) -> List[dict]:
             "(moguce vise stranica / skenirano)."
         )
 
+    anchor_set = set(anchors)
+    buckets = {anchor: {name: [] for name, _, _ in COLS} for anchor in anchors}
+    skip_tokens = HDR_TOKENS + ("UKUPNA",)
+    for key in keys:
+        if key < data_start or key >= sec_end:
+            continue
+        if key in anchor_set:
+            anchor = key
+        else:
+            text = ltext(key)
+            if any(token in text for token in skip_tokens):
+                continue
+            if not anchors:
+                continue
+            # Prelomljeni tekst (npr. KDS 'Ogrjevn / o drvo I / klasa') moze
+            # biti iznad ili ispod maticnog retka, pa svaku liniju pridruzujemo
+            # vertikalno najblizem retku s brojcanim podacima.
+            anchor = min(anchors, key=lambda a: (abs(a - key), a))
+        for word in lines[key]:
+            col = _col_of(word)
+            if col in buckets[anchor]:
+                buckets[anchor][col].append(word)
+
     rows: List[dict] = []
-    for index, anchor in enumerate(anchors):
-        low = data_start if index == 0 else (anchors[index - 1] + anchor) // 2
-        high = (anchor + anchors[index + 1]) // 2 if index + 1 < len(anchors) else sec_end
-        bucket = {name: [] for name, _, _ in COLS}
-        for key in keys:
-            if low <= key < high:
-                for word in lines[key]:
-                    col = _col_of(word)
-                    if col in bucket:
-                        bucket[col].append(word)
+    for anchor in anchors:
+        bucket = buckets[anchor]
 
         def numcol(name: str):
             selected = sorted(

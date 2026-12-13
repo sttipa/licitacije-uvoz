@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from app.services.local_import_service import get_groups_overview, import_local_folder
+from app.services.local_import_service import (
+    get_dashboard_data,
+    get_groups_overview,
+    import_local_folder,
+    save_odustajanje,
+)
 from app.storage.db import get_connection, init_db
 from tests.fixtures import (
     OBJAVA_2026_29,
@@ -125,6 +130,38 @@ def test_reimport_with_confirmation_replaces_parser_data_but_keeps_manual(tmp_pa
     assert g1["franko_sumska_cesta_ukupno"] == 123.45
     assert g1["napomena"] == "rucna biljeska"
     assert len(prod) == 4
+
+
+def test_odustajanje_prebacuje_liniju_u_neprodano_i_preskace_se_na_reimportu(tmp_path):
+    src = _make_source(tmp_path, [(OBJAVA_2026_42, ZAPISNIK_2026_42)])
+    data_dir = tmp_path / "data"
+    import_local_folder(src, data_dir=data_dir)
+
+    overview = get_groups_overview(data_dir=data_dir, godina=2026)
+    target = overview["prodano"][0]
+    save_odustajanje(data_dir, target["id"], True)
+
+    overview = get_groups_overview(data_dir=data_dir, godina=2026)
+    assert len(overview["prodano"]) == 3
+    odustale = [g for g in overview["neprodano"] if g.get("odustao")]
+    assert len(odustale) == 1
+    assert odustale[0]["razlog"] == "odustajanje"
+    assert odustale[0]["kupac_naziv"] == target["kupac_naziv"]
+
+    dashboard = get_dashboard_data(data_dir=data_dir, godina=2026)["dashboard"]
+    expected_kolicina = sum(g["kolicina_m3"] for g in overview["prodano"])
+    assert dashboard["totals"]["kolicina_m3"] == pytest.approx(expected_kolicina, abs=0.01)
+
+    import_local_folder(src, data_dir=data_dir, confirm_overwrite=True)
+    overview = get_groups_overview(data_dir=data_dir, godina=2026)
+    assert len(overview["prodano"]) == 3
+    assert len([g for g in overview["neprodano"] if g.get("odustao")]) == 1
+
+    odustala = next(g for g in overview["neprodano"] if g.get("odustao"))
+    save_odustajanje(data_dir, odustala["id"], False)
+    overview = get_groups_overview(data_dir=data_dir, godina=2026)
+    assert len(overview["prodano"]) == 4
+    assert not [g for g in overview["neprodano"] if g.get("odustao")]
 
 
 def test_missing_pair_is_reported(tmp_path):

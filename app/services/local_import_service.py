@@ -16,7 +16,9 @@ from app.storage.repo import (
     insert_grupa_prodana,
     insert_nadmetanje_log,
     list_neprodane_grupe,
+    list_odustale_grupe,
     list_prodane_grupe,
+    set_odustajanje,
     update_nadmetanje_log,
 )
 
@@ -44,7 +46,7 @@ def _detect_kind(path: Path) -> tuple[str, int, str] | None:
 
 def discover_local_auction_files(source_dir: str | Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     base = Path(source_dir)
-    pairs: dict[tuple[int, str], dict[str, Path]] = {}
+    pairs: dict[tuple[int, str], dict[str, list[Path]]] = {}
     issues: list[dict[str, Any]] = []
     if not base.exists() or not base.is_dir():
         return [], [{"godina": None, "broj_nadmetanja": "", "status": "greska", "poruka": f"Izvorna mapa ne postoji: {base}"}]
@@ -54,18 +56,27 @@ def discover_local_auction_files(source_dir: str | Path) -> tuple[list[dict[str,
         if not detected:
             continue
         kind, godina, broj = detected
-        key = (godina, broj)
-        pairs.setdefault(key, {})
-        if kind in pairs[key] and pairs[key][kind] != path:
-            issues.append({"godina": godina, "broj_nadmetanja": broj, "status": "greska", "poruka": f"Visestruke datoteke za {kind}: {path.name}"})
-            continue
-        pairs[key][kind] = path
+        pairs.setdefault((godina, broj), {}).setdefault(kind, []).append(path)
 
     complete: list[dict[str, Any]] = []
     for (godina, broj), files in sorted(pairs.items()):
-        objava = files.get("objava")
-        zapisnik = files.get("zapisnik")
+        chosen: dict[str, Path] = {}
+        for kind in ("objava", "zapisnik"):
+            candidates = files.get(kind, [])
+            # "Izmjena objave" je dodatak za druge USP-ove; ako postoji osnovna
+            # objava, nju koristimo kao izvor za Ogulin (inače bi uvoz pukao).
+            preferred = [p for p in candidates if "izmjen" not in p.name.lower()]
+            if len(preferred) == 1:
+                chosen[kind] = preferred[0]
+            elif not preferred and len(candidates) == 1:
+                chosen[kind] = candidates[0]
+            elif len(candidates) > 1:
+                issues.append({"godina": godina, "broj_nadmetanja": broj, "status": "greska", "poruka": f"Visestruke datoteke za {kind}: {', '.join(p.name for p in candidates)}"})
+        objava = chosen.get("objava")
+        zapisnik = chosen.get("zapisnik")
         if not objava or not zapisnik:
+            if any(i["godina"] == godina and i["broj_nadmetanja"] == broj for i in issues):
+                continue
             missing = "objava" if not objava else "zapisnik"
             issues.append({"godina": godina, "broj_nadmetanja": broj, "status": "preskoceno", "poruka": f"Nedostaje {missing} PDF."})
             continue
@@ -84,20 +95,15 @@ def _store_pdf(source: str | Path, data_dir: str | Path, godina: int, broj_nadme
     return store_pdf(source, data_dir, godina, broj_nadmetanja)
 
 
-def _find_notice_for_group(notice_groups: list[Any], rb: int):
-    for group in notice_groups:
-        if group.rb == rb:
-            return group
-    return None
-
-
-def _izlicitirano(prod_group: Any) -> float | None:
-    winner = prod_group.winner
+def _izlicitirano(prod_group: Any, kolicina_m3: float | None) -> float | None:
+    winner = prod_group.winner if prod_group is not None else None
     if winner is None:
         return None
     if winner.ponudena_vrijednost_eur is not None:
         return winner.ponudena_vrijednost_eur
-    return round(winner.isklicna_eur_m3 * prod_group.kolicina_m3, 2)
+    if winner.isklicna_eur_m3 is None or not kolicina_m3:
+        return None
+    return round(winner.isklicna_eur_m3 * kolicina_m3, 2)
 
 
 def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *, confirm_overwrite: bool = False) -> dict[str, Any]:
@@ -228,74 +234,75 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
                 else:
                     nadmetanje_id = insert_nadmetanje_log(conn, base_record, commit=False)
 
-                seen_prod: set[tuple[int, str]] = set()
-                for prod in parsed.prodano:
-                    notice = _find_notice_for_group(parsed.notice_groups, prod.rb)
-                    if notice is None:
-                        raise ParseError(f"Grupa {prod.rb} iz zapisnika nema par u objavi.")
+                counters: dict[tuple[int, str], int] = {}
+                for line in parsed.lines:
+                    notice = line.notice
+                    minutes = line.minutes
+                    winner = line.winner
                     key = (notice.rb, notice.sumarija)
-                    if key in seen_prod:
-                        continue
-                    seen_prod.add(key)
-                    izlicitirano_eur = _izlicitirano(prod)
-                    winner = prod.winner
+                    counters[key] = counters.get(key, 0) + 1
+                    rb_stavke = counters[key]
+                    izlicitirano_eur = (
+                        line.izlicitirano_eur
+                        if line.izlicitirano_eur is not None
+                        else _izlicitirano(minutes, notice.kolicina_m3)
+                    )
                     izlicitirano_eur_m3 = None
                     if izlicitirano_eur is not None and notice.kolicina_m3:
                         izlicitirano_eur_m3 = round(izlicitirano_eur / notice.kolicina_m3, 2)
-                    kept = manual.get(key, {})
-                    insert_grupa_prodana(
-                        conn,
-                        nadmetanje_id,
-                        {
-                            "rb_grupa": notice.rb,
-                            "sumarija": notice.sumarija,
-                            "mjesto_prodaje": notice.mjesto_prodaje,
-                            "stovariste": notice.naziv_stovarista,
-                            "gj": None,
-                            "odjel": None,
-                            "odsjek": None,
-                            "vrsta_drva": notice.vrsta_drva,
-                            "kds": notice.kds,
-                            "kolicina_m3": notice.kolicina_m3,
-                            "pocetna_eur": notice.pocetna_eur,
-                            "pocetna_eur_m3": notice.pocetna_eur_m3,
-                            "posto_iznad_pocetne": winner.posto_iznad_pocetne if winner else None,
-                            "izlicitirano_eur": izlicitirano_eur,
-                            "izlicitirano_eur_m3": izlicitirano_eur_m3,
-                            "kupac_naziv": winner.naziv_kupca if winner else None,
-                            "kupac_oib": winner.oib if winner else None,
-                            "franko_sumska_cesta_ukupno": kept.get("franko_sumska_cesta_ukupno"),
-                            "napomena": kept.get("napomena"),
-                        },
-                    )
-
-                seen_neprod: set[tuple[int, str]] = set()
-                for notice in parsed.neprodano:
-                    nkey = (notice.rb, notice.sumarija)
-                    if nkey in seen_neprod:
-                        continue
-                    seen_neprod.add(nkey)
-                    kept_n = manual_neprodane.get(nkey, {})
-                    insert_grupa_neprodana(
-                        conn,
-                        nadmetanje_id,
-                        {
-                            "rb_grupa": notice.rb,
-                            "sumarija": notice.sumarija,
-                            "mjesto_prodaje": notice.mjesto_prodaje,
-                            "stovariste": notice.naziv_stovarista,
-                            "gj": None,
-                            "odjel": None,
-                            "odsjek": None,
-                            "vrsta_drva": notice.vrsta_drva,
-                            "kds": notice.kds,
-                            "kolicina_m3": notice.kolicina_m3,
-                            "pocetna_eur": notice.pocetna_eur,
-                            "pocetna_eur_m3": notice.pocetna_eur_m3,
-                            "razlog": "nema_ponude",
-                            "napomena": kept_n.get("napomena"),
-                        },
-                    )
+                    manual_key = (notice.rb, notice.sumarija, rb_stavke)
+                    if winner is not None:
+                        kept = manual.get(manual_key, {})
+                        insert_grupa_prodana(
+                            conn,
+                            nadmetanje_id,
+                            {
+                                "rb_grupa": notice.rb,
+                                "sumarija": notice.sumarija,
+                                "rb_stavke": rb_stavke,
+                                "mjesto_prodaje": notice.mjesto_prodaje,
+                                "stovariste": notice.naziv_stovarista,
+                                "gj": None,
+                                "odjel": None,
+                                "odsjek": None,
+                                "vrsta_drva": notice.vrsta_drva,
+                                "kds": notice.kds,
+                                "kolicina_m3": notice.kolicina_m3,
+                                "pocetna_eur": notice.pocetna_eur,
+                                "pocetna_eur_m3": notice.pocetna_eur_m3,
+                                "posto_iznad_pocetne": winner.posto_iznad_pocetne,
+                                "izlicitirano_eur": izlicitirano_eur,
+                                "izlicitirano_eur_m3": izlicitirano_eur_m3,
+                                "kupac_naziv": winner.naziv_kupca,
+                                "kupac_oib": winner.oib,
+                                "franko_sumska_cesta_ukupno": kept.get("franko_sumska_cesta_ukupno"),
+                                "napomena": kept.get("napomena"),
+                                "odustao": int(kept.get("odustao") or 0),
+                            },
+                        )
+                    else:
+                        kept_n = manual_neprodane.get(manual_key, {})
+                        insert_grupa_neprodana(
+                            conn,
+                            nadmetanje_id,
+                            {
+                                "rb_grupa": notice.rb,
+                                "sumarija": notice.sumarija,
+                                "rb_stavke": rb_stavke,
+                                "mjesto_prodaje": notice.mjesto_prodaje,
+                                "stovariste": notice.naziv_stovarista,
+                                "gj": None,
+                                "odjel": None,
+                                "odsjek": None,
+                                "vrsta_drva": notice.vrsta_drva,
+                                "kds": notice.kds,
+                                "kolicina_m3": notice.kolicina_m3,
+                                "pocetna_eur": notice.pocetna_eur,
+                                "pocetna_eur_m3": notice.pocetna_eur_m3,
+                                "razlog": "nema_ponude",
+                                "napomena": kept_n.get("napomena"),
+                            },
+                        )
 
                 conn.commit()
                 results.append({"godina": godina, "broj_nadmetanja": broj, "status": "uvezeno", "poruka": f"Prodano: {len(parsed.prodano)}, neprodano: {len(parsed.neprodano)}."})
@@ -332,6 +339,16 @@ def import_local_folder(source_dir: str | Path, data_dir: str | Path = "data", *
     return {"results": results, "summary": summary}
 
 
+def _as_neprodano(odustale: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Prikazi odustala prodana linija kao neprodano (kupac je odustao)."""
+    out = []
+    for row in odustale:
+        item = dict(row)
+        item["razlog"] = "odustajanje"
+        out.append(item)
+    return out
+
+
 def get_groups_overview(data_dir: str | Path = "data", godina: int | None = None) -> dict[str, Any]:
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
@@ -340,7 +357,7 @@ def get_groups_overview(data_dir: str | Path = "data", godina: int | None = None
         return {
             "godina": year,
             "prodano": list_prodane_grupe(conn, year),
-            "neprodano": list_neprodane_grupe(conn, year),
+            "neprodano": list_neprodane_grupe(conn, year) + _as_neprodano(list_odustale_grupe(conn, year)),
         }
     finally:
         conn.close()
@@ -354,7 +371,7 @@ def get_dashboard_data(
     kupac: str | None = None,
 ) -> dict[str, Any]:
     from app.services.dashboard_service import build_dashboard
-    from app.storage.repo import list_filter_options, list_neprodane_filtered, list_prodane_filtered
+    from app.storage.repo import list_filter_options, list_neprodane_filtered, list_odustale_grupe, list_prodane_filtered
 
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
@@ -362,7 +379,9 @@ def get_dashboard_data(
         year = int(godina) if godina is not None else __import__("datetime").datetime.now().year
         prodano = list_prodane_filtered(conn, year, sumarija=sumarija or None, kupac=kupac or None)
         # neprodano ne filtriramo po kupcu (nema kupca), samo sumarija
-        neprodano = list_neprodane_filtered(conn, year, sumarija=sumarija or None)
+        neprodano = list_neprodane_filtered(conn, year, sumarija=sumarija or None) + _as_neprodano(
+            list_odustale_grupe(conn, year, sumarija=sumarija or None)
+        )
         options = list_filter_options(conn, year)
         dashboard = build_dashboard(prodano, neprodano)
         return {
@@ -384,5 +403,14 @@ def save_franko(data_dir: str | Path, grupa_id: int, franko: float | None) -> No
     conn = get_connection(db_path)
     try:
         update_prodana_franko(conn, grupa_id, franko)
+    finally:
+        conn.close()
+
+
+def save_odustajanje(data_dir: str | Path, grupa_id: int, odustao: bool) -> None:
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    try:
+        set_odustajanje(conn, grupa_id, odustao)
     finally:
         conn.close()

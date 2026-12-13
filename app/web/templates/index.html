@@ -40,6 +40,7 @@
     .small-input { width: 110px; }
     .inline { display:flex; gap:6px; align-items:center; }
     .table-wrap { overflow:auto; }
+    .danger { background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; cursor:pointer; border-radius:4px; }
   </style>
 </head>
 <body>
@@ -242,7 +243,7 @@
             <th>Nadm. br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
             <th class="num">Količina m3</th><th class="num">Početna EUR</th><th class="num">Početna EUR/m3</th><th class="num">% iznad</th>
             <th class="num">Izlicitirano EUR</th><th class="num">Izlicitirano EUR/m3</th><th>Kupac</th><th>OIB</th>
-            <th class="num">Vrijednost na p.s. EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th>
+            <th class="num">Vrijednost na p.s. EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th><th>Odustajanje</th>
           </tr>
         </thead>
         <tbody>
@@ -275,6 +276,18 @@
             </td>
             <td class="num">{% if g.franko_sumska_cesta_ukupno is not none and g.kolicina_m3 %}{{ "%.2f"|format(g.franko_sumska_cesta_ukupno / g.kolicina_m3) }}{% else %}{% endif %}</td>
             <td><button type="submit">Spremi</button></form></td>
+            <td>
+              <form method="post" action="/grupe/odustajanje" class="inline">
+                <input type="hidden" name="grupa_id" value="{{ g.id }}">
+                <input type="hidden" name="godina" value="{{ selected_year }}">
+                <input type="hidden" name="tab" value="{{ tab }}">
+                <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
+                <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+                <input type="hidden" name="next_page" value="grupe">
+                <input type="hidden" name="odustao" value="1">
+                <button type="submit" class="danger" title="Kupac je odustao; linija prelazi u neprodano">Odustao</button>
+              </form>
+            </td>
           </tr>
           {% endfor %}
         </tbody>
@@ -288,7 +301,7 @@
       <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Nadm. br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th><th class="num">Količina m3</th><th class="num">Početna EUR</th><th class="num">Početna EUR/m3</th><th>Razlog</th></tr>
+          <tr><th>Nadm. br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th><th class="num">Količina m3</th><th class="num">Početna EUR</th><th class="num">Početna EUR/m3</th><th>Razlog</th><th>Akcija</th></tr>
         </thead>
         <tbody>
           {% for g in neprodano %}
@@ -298,7 +311,21 @@
             <td class="num">{{ "%.2f"|format(g.kolicina_m3) if g.kolicina_m3 is not none else "" }}</td>
             <td class="num">{{ "%.2f"|format(g.pocetna_eur) if g.pocetna_eur is not none else "" }}</td>
             <td class="num">{{ "%.2f"|format(g.pocetna_eur_m3) if g.pocetna_eur_m3 is not none else "" }}</td>
-            <td>{{ g.razlog or "" }}</td>
+            <td>{{ g.razlog or "" }}{% if g.odustao and g.kupac_naziv %} (kupac: {{ g.kupac_naziv }}){% endif %}</td>
+            <td>
+              {% if g.odustao %}
+              <form method="post" action="/grupe/odustajanje" class="inline">
+                <input type="hidden" name="grupa_id" value="{{ g.id }}">
+                <input type="hidden" name="godina" value="{{ selected_year }}">
+                <input type="hidden" name="tab" value="{{ tab }}">
+                <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
+                <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+                <input type="hidden" name="next_page" value="grupe">
+                <input type="hidden" name="odustao" value="0">
+                <button type="submit">Vrati u prodano</button>
+              </form>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>
@@ -429,7 +456,7 @@
           <th>Nadm. br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
           <th class="num">Količina m3</th><th class="num">Početna EUR</th><th class="num">Početna EUR/m3</th><th class="num">% iznad</th>
           <th class="num">Izlicitirano EUR</th><th class="num">Izlicitirano EUR/m3</th><th>Kupac</th><th>OIB</th>
-          <th class="num">Vrijednost na p.s. EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th>
+          <th class="num">Vrijednost na p.s. EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th><th>Odustajanje</th>
         </tr>
       </thead>
       <tbody>
@@ -456,6 +483,18 @@
           </td>
           <td class="num">{% if g.franko_sumska_cesta_ukupno is not none and g.kolicina_m3 %}{{ "%.2f"|format(g.franko_sumska_cesta_ukupno / g.kolicina_m3) }}{% else %}{% endif %}</td>
           <td><button type="submit">Spremi</button></form></td>
+          <td>
+            <form method="post" action="/grupe/odustajanje" class="inline">
+              <input type="hidden" name="grupa_id" value="{{ g.id }}">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="tab" value="prodano">
+              <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
+              <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+              <input type="hidden" name="next_page" value="dashboard">
+              <input type="hidden" name="odustao" value="1">
+              <button type="submit" class="danger" title="Kupac je odustao; linija prelazi u neprodano">Odustao</button>
+            </form>
+          </td>
         </tr>
         {% endfor %}
       </tbody>

@@ -6,7 +6,72 @@ from pathlib import Path
 DEFAULT_DATA_DIR = Path("data")
 DEFAULT_DB_NAME = "licitacije.db"
 
-SCHEMA_SQL = """
+CREATE_GRUPE_PRODANE = """
+CREATE TABLE IF NOT EXISTS grupe_prodane (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nadmetanje_id INTEGER NOT NULL REFERENCES nadmetanja(id) ON DELETE CASCADE,
+    rb_grupa INTEGER NOT NULL,
+    sumarija TEXT NOT NULL,
+    rb_stavke INTEGER NOT NULL DEFAULT 1,
+    mjesto_prodaje TEXT,
+    stovariste TEXT,
+    gj TEXT,
+    odjel TEXT,
+    odsjek TEXT,
+    vrsta_drva TEXT,
+    kds TEXT,
+    kolicina_m3 REAL,
+    pocetna_eur REAL,
+    pocetna_eur_m3 REAL,
+    posto_iznad_pocetne REAL,
+    izlicitirano_eur REAL,
+    izlicitirano_eur_m3 REAL,
+    kupac_naziv TEXT,
+    kupac_oib TEXT,
+    franko_sumska_cesta_ukupno REAL,
+    napomena TEXT,
+    odustao INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (nadmetanje_id, rb_grupa, sumarija, rb_stavke)
+);
+"""
+
+CREATE_GRUPE_NEPRODANE = """
+CREATE TABLE IF NOT EXISTS grupe_neprodane (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nadmetanje_id INTEGER NOT NULL REFERENCES nadmetanja(id) ON DELETE CASCADE,
+    rb_grupa INTEGER NOT NULL,
+    sumarija TEXT NOT NULL,
+    rb_stavke INTEGER NOT NULL DEFAULT 1,
+    mjesto_prodaje TEXT,
+    stovariste TEXT,
+    gj TEXT,
+    odjel TEXT,
+    odsjek TEXT,
+    vrsta_drva TEXT,
+    kds TEXT,
+    kolicina_m3 REAL,
+    pocetna_eur REAL,
+    pocetna_eur_m3 REAL,
+    razlog TEXT,
+    napomena TEXT,
+    UNIQUE (nadmetanje_id, rb_grupa, sumarija, rb_stavke)
+);
+"""
+
+GRUPE_PRODANE_COLS = (
+    "nadmetanje_id, rb_grupa, sumarija, rb_stavke, mjesto_prodaje, stovariste, "
+    "gj, odjel, odsjek, vrsta_drva, kds, kolicina_m3, pocetna_eur, pocetna_eur_m3, "
+    "posto_iznad_pocetne, izlicitirano_eur, izlicitirano_eur_m3, kupac_naziv, "
+    "kupac_oib, franko_sumska_cesta_ukupno, napomena"
+)
+
+GRUPE_NEPRODANE_COLS = (
+    "nadmetanje_id, rb_grupa, sumarija, rb_stavke, mjesto_prodaje, stovariste, "
+    "gj, odjel, odsjek, vrsta_drva, kds, kolicina_m3, pocetna_eur, pocetna_eur_m3, "
+    "razlog, napomena"
+)
+
+SCHEMA_SQL = f"""
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS nadmetanja (
@@ -37,51 +102,8 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
     naziv TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS grupe_prodane (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nadmetanje_id INTEGER NOT NULL REFERENCES nadmetanja(id) ON DELETE CASCADE,
-    rb_grupa INTEGER NOT NULL,
-    sumarija TEXT NOT NULL,
-    mjesto_prodaje TEXT,
-    stovariste TEXT,
-    gj TEXT,
-    odjel TEXT,
-    odsjek TEXT,
-    vrsta_drva TEXT,
-    kds TEXT,
-    kolicina_m3 REAL,
-    pocetna_eur REAL,
-    pocetna_eur_m3 REAL,
-    posto_iznad_pocetne REAL,
-    izlicitirano_eur REAL,
-    izlicitirano_eur_m3 REAL,
-    kupac_naziv TEXT,
-    kupac_oib TEXT,
-    franko_sumska_cesta_ukupno REAL,
-    napomena TEXT,
-    UNIQUE (nadmetanje_id, rb_grupa, sumarija)
-);
-
-CREATE TABLE IF NOT EXISTS grupe_neprodane (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nadmetanje_id INTEGER NOT NULL REFERENCES nadmetanja(id) ON DELETE CASCADE,
-    rb_grupa INTEGER NOT NULL,
-    sumarija TEXT NOT NULL,
-    mjesto_prodaje TEXT,
-    stovariste TEXT,
-    gj TEXT,
-    odjel TEXT,
-    odsjek TEXT,
-    vrsta_drva TEXT,
-    kds TEXT,
-    kolicina_m3 REAL,
-    pocetna_eur REAL,
-    pocetna_eur_m3 REAL,
-    razlog TEXT,
-    napomena TEXT,
-    UNIQUE (nadmetanje_id, rb_grupa, sumarija)
-);
-
+{CREATE_GRUPE_PRODANE}
+{CREATE_GRUPE_NEPRODANE}
 CREATE INDEX IF NOT EXISTS idx_nadmetanja_godina ON nadmetanja(godina);
 CREATE INDEX IF NOT EXISTS idx_grupe_prodane_nadmetanje ON grupe_prodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_grupe_neprodane_nadmetanje ON grupe_neprodane(nadmetanje_id);
@@ -101,11 +123,51 @@ def get_connection(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _migrate_line_level_unique(conn: sqlite3.Connection) -> None:
+    """Migriraj stare baze na jedinstveni kljuc po liniji (rb_stavke).
+
+    Stara shema je imala UNIQUE (nadmetanje_id, rb_grupa, sumarija) sto je
+    brisalo sve osim prve linije kad jedna grupa sadrzi vise vrsta drva.
+    """
+    migrations = (
+        ("grupe_prodane", CREATE_GRUPE_PRODANE, GRUPE_PRODANE_COLS),
+        ("grupe_neprodane", CREATE_GRUPE_NEPRODANE, GRUPE_NEPRODANE_COLS),
+    )
+    for table, create_sql, columns in migrations:
+        cols = _table_columns(conn, table)
+        if not cols or "rb_stavke" in cols:
+            continue
+        old = f"{table}_old"
+        conn.executescript(
+            f"""
+            ALTER TABLE {table} RENAME TO {old};
+            {create_sql}
+            INSERT INTO {table} ({columns})
+                SELECT {columns.replace("rb_stavke", "1 AS rb_stavke")} FROM {old};
+            DROP TABLE {old};
+            CREATE INDEX IF NOT EXISTS idx_{table}_nadmetanje ON {table}(nadmetanje_id);
+            """
+        )
+
+
+def _migrate_add_odustao(conn: sqlite3.Connection) -> None:
+    """Dodaj zastavicu odustajanja kupca na postojece baze."""
+    cols = _table_columns(conn, "grupe_prodane")
+    if cols and "odustao" not in cols:
+        conn.execute("ALTER TABLE grupe_prodane ADD COLUMN odustao INTEGER NOT NULL DEFAULT 0")
+
+
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:
     db_path = resolve_db_path(data_dir, db_name)
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        _migrate_line_level_unique(conn)
+        _migrate_add_odustao(conn)
         conn.commit()
     finally:
         conn.close()

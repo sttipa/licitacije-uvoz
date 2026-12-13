@@ -65,6 +65,16 @@ class MinutesGroup:
 
 
 @dataclass
+class ParsedLine:
+    """Jedna linija drveta iz objave, uparena sa svojom linijom u zapisniku."""
+
+    notice: NoticeGroup
+    minutes: Optional[MinutesGroup] = None
+    winner: Optional[Winner] = None
+    izlicitirano_eur: Optional[float] = None
+
+
+@dataclass
 class AuctionParseResult:
     """Spojeni rezultat parsiranja objave i zapisnika jednog nadmetanja."""
 
@@ -74,3 +84,4 @@ class AuctionParseResult:
     prodano: List[MinutesGroup]
     neprodano: List[NoticeGroup]
     warnings: List[str] = field(default_factory=list)
+    lines: List[ParsedLine] = field(default_factory=list)

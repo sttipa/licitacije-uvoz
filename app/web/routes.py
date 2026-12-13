@@ -13,6 +13,7 @@ from app.services.local_import_service import (
     get_groups_overview,
     import_local_folder,
     save_franko,
+    save_odustajanje,
 )
 from app.services.portal_service import fetch_new_auctions, import_portal_auction
 
@@ -226,6 +227,23 @@ def grupe_franko(
         except ValueError:
             value = None
     save_franko(_data_dir(request), grupa_id, value)
+    target = "/dashboard" if next_page == "dashboard" else "/grupe"
+    params = f"?godina={godina}&tab={tab}&sumarija={sumarija}&kupac={kupac}"
+    return RedirectResponse(url=target + params, status_code=303)
+
+
+@router.post("/grupe/odustajanje")
+def grupe_odustajanje(
+    request: Request,
+    grupa_id: int = Form(...),
+    odustao: str = Form("1"),
+    godina: int = Form(...),
+    tab: str = Form("prodano"),
+    sumarija: str = Form(""),
+    kupac: str = Form(""),
+    next_page: str = Form("grupe"),
+):
+    save_odustajanje(_data_dir(request), grupa_id, odustao == "1")
     target = "/dashboard" if next_page == "dashboard" else "/grupe"
     params = f"?godina={godina}&tab={tab}&sumarija={sumarija}&kupac={kupac}"
     return RedirectResponse(url=target + params, status_code=303)

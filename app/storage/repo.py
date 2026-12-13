@@ -96,36 +96,37 @@ def delete_parsed_records(conn: sqlite3.Connection, nadmetanje_id: int, *, commi
         conn.commit()
 
 
-def get_manual_fields_map(conn: sqlite3.Connection, nadmetanje_id: int) -> dict[tuple[int, str], dict[str, Any]]:
+def get_manual_fields_map(conn: sqlite3.Connection, nadmetanje_id: int) -> dict[tuple[int, str, int], dict[str, Any]]:
     cur = conn.execute(
         """
-        SELECT rb_grupa, sumarija, franko_sumska_cesta_ukupno, napomena
+        SELECT rb_grupa, sumarija, rb_stavke, franko_sumska_cesta_ukupno, napomena, odustao
         FROM grupe_prodane
         WHERE nadmetanje_id = ?
         """,
         (int(nadmetanje_id),),
     )
-    out: dict[tuple[int, str], dict[str, Any]] = {}
+    out: dict[tuple[int, str, int], dict[str, Any]] = {}
     for row in cur.fetchall():
-        out[(int(row["rb_grupa"]), str(row["sumarija"]))] = {
+        out[(int(row["rb_grupa"]), str(row["sumarija"]), int(row["rb_stavke"]))] = {
             "franko_sumska_cesta_ukupno": row["franko_sumska_cesta_ukupno"],
             "napomena": row["napomena"],
+            "odustao": int(row["odustao"] or 0),
         }
     return out
 
 
-def get_manual_neprodane_map(conn: sqlite3.Connection, nadmetanje_id: int) -> dict[tuple[int, str], dict[str, Any]]:
+def get_manual_neprodane_map(conn: sqlite3.Connection, nadmetanje_id: int) -> dict[tuple[int, str, int], dict[str, Any]]:
     cur = conn.execute(
         """
-        SELECT rb_grupa, sumarija, napomena
+        SELECT rb_grupa, sumarija, rb_stavke, napomena
         FROM grupe_neprodane
         WHERE nadmetanje_id = ?
         """,
         (int(nadmetanje_id),),
     )
-    out: dict[tuple[int, str], dict[str, Any]] = {}
+    out: dict[tuple[int, str, int], dict[str, Any]] = {}
     for row in cur.fetchall():
-        out[(int(row["rb_grupa"]), str(row["sumarija"]))] = {"napomena": row["napomena"]}
+        out[(int(row["rb_grupa"]), str(row["sumarija"]), int(row["rb_stavke"]))] = {"napomena": row["napomena"]}
     return out
 
 
@@ -133,16 +134,17 @@ def insert_grupa_prodana(conn: sqlite3.Connection, nadmetanje_id: int, record: d
     conn.execute(
         """
         INSERT INTO grupe_prodane (
-            nadmetanje_id, rb_grupa, sumarija, mjesto_prodaje, stovariste, gj, odjel, odsjek,
+            nadmetanje_id, rb_grupa, sumarija, rb_stavke, mjesto_prodaje, stovariste, gj, odjel, odsjek,
             vrsta_drva, kds, kolicina_m3, pocetna_eur, pocetna_eur_m3, posto_iznad_pocetne,
             izlicitirano_eur, izlicitirano_eur_m3, kupac_naziv, kupac_oib,
-            franko_sumska_cesta_ukupno, napomena
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            franko_sumska_cesta_ukupno, napomena, odustao
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             int(nadmetanje_id),
             int(record["rb_grupa"]),
             str(record["sumarija"]),
+            int(record.get("rb_stavke") or 1),
             record.get("mjesto_prodaje"),
             record.get("stovariste"),
             record.get("gj"),
@@ -160,6 +162,7 @@ def insert_grupa_prodana(conn: sqlite3.Connection, nadmetanje_id: int, record: d
             record.get("kupac_oib"),
             record.get("franko_sumska_cesta_ukupno"),
             record.get("napomena"),
+            int(record.get("odustao") or 0),
         ),
     )
 
@@ -168,14 +171,15 @@ def insert_grupa_neprodana(conn: sqlite3.Connection, nadmetanje_id: int, record:
     conn.execute(
         """
         INSERT INTO grupe_neprodane (
-            nadmetanje_id, rb_grupa, sumarija, mjesto_prodaje, stovariste, gj, odjel, odsjek,
+            nadmetanje_id, rb_grupa, sumarija, rb_stavke, mjesto_prodaje, stovariste, gj, odjel, odsjek,
             vrsta_drva, kds, kolicina_m3, pocetna_eur, pocetna_eur_m3, razlog, napomena
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             int(nadmetanje_id),
             int(record["rb_grupa"]),
             str(record["sumarija"]),
+            int(record.get("rb_stavke") or 1),
             record.get("mjesto_prodaje"),
             record.get("stovariste"),
             record.get("gj"),
@@ -192,17 +196,37 @@ def insert_grupa_neprodana(conn: sqlite3.Connection, nadmetanje_id: int, record:
     )
 
 
-def list_prodane_grupe(conn: sqlite3.Connection, godina: int) -> list[dict[str, Any]]:
-    cur = conn.execute(
-        """
+def list_prodane_grupe(conn: sqlite3.Connection, godina: int, *, include_odustale: bool = False) -> list[dict[str, Any]]:
+    q = """
         SELECT n.godina, n.broj_nadmetanja, g.*
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
         WHERE n.godina = ?
-        ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija
-        """,
-        (int(godina),),
-    )
+    """
+    if not include_odustale:
+        q += " AND COALESCE(g.odustao, 0) = 0"
+    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke"
+    cur = conn.execute(q, (int(godina),))
+    return [dict(row) for row in cur.fetchall()]
+
+
+def list_odustale_grupe(
+    conn: sqlite3.Connection,
+    godina: int,
+    sumarija: str | None = None,
+) -> list[dict[str, Any]]:
+    q = """
+        SELECT n.godina, n.broj_nadmetanja, g.*
+        FROM grupe_prodane g
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE n.godina = ? AND COALESCE(g.odustao, 0) = 1
+    """
+    params: list[Any] = [int(godina)]
+    if sumarija:
+        q += " AND g.sumarija = ?"
+        params.append(sumarija)
+    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke"
+    cur = conn.execute(q, params)
     return [dict(row) for row in cur.fetchall()]
 
 
@@ -213,7 +237,7 @@ def list_neprodane_grupe(conn: sqlite3.Connection, godina: int) -> list[dict[str
         FROM grupe_neprodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
         WHERE n.godina = ?
-        ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija
+        ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke
         """,
         (int(godina),),
     )
@@ -225,6 +249,8 @@ def list_prodane_filtered(
     godina: int,
     sumarija: str | None = None,
     kupac: str | None = None,
+    *,
+    include_odustale: bool = False,
 ) -> list[dict[str, Any]]:
     q = """
         SELECT n.godina, n.broj_nadmetanja, g.*
@@ -233,13 +259,15 @@ def list_prodane_filtered(
         WHERE n.godina = ?
     """
     params: list[Any] = [int(godina)]
+    if not include_odustale:
+        q += " AND COALESCE(g.odustao, 0) = 0"
     if sumarija:
         q += " AND g.sumarija = ?"
         params.append(sumarija)
     if kupac:
         q += " AND COALESCE(g.kupac_naziv, '') = ?"
         params.append(kupac)
-    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija"
+    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke"
     cur = conn.execute(q, params)
     return [dict(row) for row in cur.fetchall()]
 
@@ -259,7 +287,7 @@ def list_neprodane_filtered(
     if sumarija:
         q += " AND g.sumarija = ?"
         params.append(sumarija)
-    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija"
+    q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke"
     cur = conn.execute(q, params)
     return [dict(row) for row in cur.fetchall()]
 
@@ -294,5 +322,13 @@ def update_prodana_franko(conn: sqlite3.Connection, grupa_id: int, franko: float
     conn.execute(
         "UPDATE grupe_prodane SET franko_sumska_cesta_ukupno = ? WHERE id = ?",
         (franko, int(grupa_id)),
+    )
+    conn.commit()
+
+
+def set_odustajanje(conn: sqlite3.Connection, grupa_id: int, odustao: bool) -> None:
+    conn.execute(
+        "UPDATE grupe_prodane SET odustao = ? WHERE id = ?",
+        (1 if odustao else 0, int(grupa_id)),
     )
     conn.commit()

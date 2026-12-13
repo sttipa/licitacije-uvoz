@@ -18,6 +18,20 @@ from app.parser.normalize import clean_text, parse_hr_number, parse_hr_percent
 
 ZAP_SECTION = "OGULIN"
 
+NAME_STOP_TOKENS = {
+    "ŠUMARIJA",
+    "MJESTO",
+    "PRODAJE",
+    "STOVARIŠTE",
+    "NAZIV",
+    "KUPCA",
+    "OIB",
+    "PONUDA",
+    "PONUDITELJ",
+    "REDNI",
+    "KN",
+}
+
 Word = Tuple[float, float, float, str]
 
 
@@ -135,6 +149,7 @@ def _extract_groups(pdf_path: str) -> Tuple[List[dict], List[str]]:
                             ),
                             "kolicina": kolicina,
                             "bids_raw": [],
+                            "name_buffer": [],
                         }
                         continue
                 if current is None:
@@ -145,26 +160,57 @@ def _extract_groups(pdf_path: str) -> Tuple[List[dict], List[str]]:
                         oib_word = word
                         break
                 if oib_word is not None:
-                    naziv = clean_text(
+                    line_name = clean_text(
                         " ".join(w[3] for w in ordered if 70 <= _center(w) < 290)
                     )
+                    parts = [part for part in current.get("name_buffer", []) if part]
+                    if line_name:
+                        parts.append(line_name)
+                    current["name_buffer"] = []
                     current["bids_raw"].append(
                         {
-                            "naziv_kupca": naziv,
+                            "naziv_kupca": clean_text(" ".join(parts)),
                             "oib": oib_word[3].strip(),
                             "posto": _num_in(words, 370, 412),
                             "isklicna": _num_in(words, 448, 482),
                             "ponudena": _num_in(words, 515, 570),
                         }
                     )
-                elif current["bids_raw"]:
-                    bid = current["bids_raw"][-1]
-                    if bid["ponudena"] is None:
-                        bid["ponudena"] = _num_in(words, 515, 570)
-                    if bid["isklicna"] is None:
-                        bid["isklicna"] = _num_in(words, 448, 482)
-                    if bid["posto"] is None:
-                        bid["posto"] = _num_in(words, 370, 412)
+                else:
+                    posto = _num_in(words, 370, 412)
+                    isklicna = _num_in(words, 448, 482)
+                    ponudena = _num_in(words, 515, 570)
+                    name_text = clean_text(
+                        " ".join(w[3] for w in ordered if 70 <= _center(w) < 290)
+                    )
+                    name_tokens = set(re.findall(r"[A-ZČĆŽŠĐ]+", name_text.upper()))
+                    # Naziv kupca se u zapisniku moze prelomiti u vise redaka
+                    # (iznad i/ili ispod retka s OIB-om). Prepoznajemo ga po
+                    # pocetku u koloni naziva (x0 < 120), odsutnosti iznosa i
+                    # odsutnosti zaglavlja tablice.
+                    if (
+                        name_text
+                        and ordered[0][0] < 120
+                        and posto is None
+                        and isklicna is None
+                        and ponudena is None
+                        and not (name_tokens & NAME_STOP_TOKENS)
+                    ):
+                        if current["bids_raw"]:
+                            bid = current["bids_raw"][-1]
+                            bid["naziv_kupca"] = clean_text(
+                                f"{bid['naziv_kupca']} {name_text}"
+                            )
+                        else:
+                            current["name_buffer"].append(name_text)
+                    elif current["bids_raw"]:
+                        bid = current["bids_raw"][-1]
+                        if bid["ponudena"] is None:
+                            bid["ponudena"] = ponudena
+                        if bid["isklicna"] is None:
+                            bid["isklicna"] = isklicna
+                        if bid["posto"] is None:
+                            bid["posto"] = posto
     if current is not None:
         groups.append(current)
     return groups, warnings
