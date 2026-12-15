@@ -71,6 +71,35 @@ GRUPE_NEPRODANE_COLS = (
     "razlog, napomena"
 )
 
+CREATE_CJENIK_VERZIJA = """
+CREATE TABLE IF NOT EXISTS cjenik_verzija (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    status TEXT NOT NULL CHECK (status IN ('nacrt','validirana','aktivna','povucena')),
+    naziv TEXT NOT NULL,
+    datum_primjene TEXT NOT NULL,
+    izvor TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    izvorni_naziv_datoteke TEXT NOT NULL,
+    datoteka_putanja TEXT NOT NULL,
+    broj_redaka INTEGER NOT NULL,
+    uvezeno_at TEXT NOT NULL
+);
+"""
+
+CREATE_CJENIK_STAVKA = """
+CREATE TABLE IF NOT EXISTS cjenik_stavka (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    verzija_id INTEGER NOT NULL REFERENCES cjenik_verzija(id) ON DELETE CASCADE,
+    sifra TEXT NOT NULL,
+    vrsta TEXT,
+    sortiment TEXT,
+    razred TEXT,
+    cijena REAL NOT NULL,
+    redni_broj INTEGER NOT NULL,
+    UNIQUE (verzija_id, sifra)
+);
+"""
+
 SCHEMA_SQL = f"""
 PRAGMA foreign_keys = ON;
 
@@ -104,9 +133,13 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
 
 {CREATE_GRUPE_PRODANE}
 {CREATE_GRUPE_NEPRODANE}
+{CREATE_CJENIK_VERZIJA}
+{CREATE_CJENIK_STAVKA}
 CREATE INDEX IF NOT EXISTS idx_nadmetanja_godina ON nadmetanja(godina);
 CREATE INDEX IF NOT EXISTS idx_grupe_prodane_nadmetanje ON grupe_prodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_grupe_neprodane_nadmetanje ON grupe_neprodane(nadmetanje_id);
+CREATE INDEX IF NOT EXISTS idx_cjenik_verzija_datum ON cjenik_verzija(datum_primjene);
+CREATE INDEX IF NOT EXISTS idx_cjenik_stavka_verzija ON cjenik_stavka(verzija_id);
 """
 
 

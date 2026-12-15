@@ -4,3 +4,19 @@
   status: resolved
   summary: Odvojiti commit/transaction granicu iz storage repo metoda kako bi import servis mogao atomarno zamijeniti zapis nadmetanja.
   resolution: Rijeseno u Story 1.3 (`repo` metode podrzavaju `commit=False`, `local_import_service` koristi transakcije).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-1-uvoz-dbf-a-kao-nacrt-cjenika.md`
+  summary: Ukloniti jednokratne `_tmp_*.py` debug/patch skriptove iz isporuke.
+  evidence: Skripte su već bile untracked prije ove priče, hardkodiraju putanje i izravno prepisuju `index.html`; nastale su tijekom ranog čišćenja HTML-a, ne u implementaciji uvoza Cjenika.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-1-uvoz-dbf-a-kao-nacrt-cjenika.md`
+  summary: Uskladiti `datoteka_putanja` s arhitekturom tako da sadrži relativnu putanju unutar `data_dir`.
+  evidence: Trenutni kod sprema apsolutnu putanju, što bi slomilo pregled artefakata ako se `data_dir` premjesti; nije dokazano da će konzument u ovoj priči to učiniti. Razriješit će zahtjev ili test u Story 1.4.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-1-uvoz-dbf-a-kao-nacrt-cjenika.md`
+  summary: Provjeriti hash kopije nakon `copy_artifact()` kako bi se spriječio mismatch ako se izvorni DBF promijeni između čitanja i kopiranja.
+  evidence: `read_dbf()` hashira izvor prije transakcije, a `copy_artifact()` ga kopira kasnije; nije demonstrirana konkurentna izmjena. Razriješit će test koji promijeni datoteku između ta dva koraka.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-1-uvoz-dbf-a-kao-nacrt-cjenika.md`
+  summary: Ponoviti provjeru dupliciranog datuma unutar `BEGIN IMMEDIATE` kako bi se spriječila utrka dvaju istovremenih uvoza.
+  evidence: Provjera se izvršava prije transakcije; nije demonstriran istovremeni POST. Razriješit će test s dva paralelna uvoza istog datuma.

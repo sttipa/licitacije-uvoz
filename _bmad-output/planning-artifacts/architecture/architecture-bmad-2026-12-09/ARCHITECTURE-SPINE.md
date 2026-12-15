@@ -7,7 +7,7 @@ paradigm: 'Modularni monolit (slojevito: web -> services -> parser/storage), lok
 scope: 'Uvoz PDF objava/zapisnika HŠ (portal + lokalne datoteke), normalizacija podataka za UŠP Ogulin, SQLite baza po godini, dashboard/analize/izvoz, baza ponuditelja.'
 status: draft
 created: '2026-12-09'
-updated: '2026-12-09'
+updated: '2026-12-14'
 binds: [FR-1, FR-2, FR-3, FR-4, FR-5, FR-6, FR-7, FR-8, FR-9, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, FR-18, FR-19]
 sources:
   - '_bmad-output/planning-artifacts/prds/prd-nadmetanja-ogulin-2026-12-09/prd.md'
@@ -48,10 +48,10 @@ flowchart TD
 - **Prevents:** duplikati iste grupe, prepisivanje pogrešnog retka, kolizije između nadmetanja/godina.
 - **Rule:** Kanonski ključ grupe je `(godina, broj_nadmetanja, rb_grupa, sumarija)`. Prodane i neprodane grupe spremaju se u odvojene tablice ali dijele isti ključni prostor po nadmetanju. Ponovni uvoz istog nadmetanja je eksplicitna akcija: u jednoj DB transakciji zamjenjuje parser-izvedene zapise tog nadmetanja (prodane/neprodane/ponuditelje-veze), ali ne briše ručna polja iz AD-4.
 
-### AD-4 — Ručna polja su vlasništvo korisnika
-- **Binds:** FR-6, FR-9, FR-17
-- **Prevents:** gubitak ručnog unosa (franko/napomena) pri ponovnom uvozu ili refreshu.
-- **Rule:** `franko_sumska_cesta_ukupno` i `napomena` su ručna polja. Aplikacija izračunava izvedena polja (`franko_eur_m3 = franko_ukupno/kolicina` kad je količina>0, `placeno_vise = izlicitirano_ukupno - franko_ukupno` kad je franko unesen) pri čitanju/servisnom sloju i ne sprema ih kao izvor istine. Re-import ne smije postaviti ručna polja na NULL/prazno.
+### AD-4 — Vrijednost na p.s. ima provenijenciju; ručni override je vlasništvo korisnika
+- **Binds:** FR-6, FR-9, FR-17; u inkrementu Cjenika i FR-20..FR-33
+- **Prevents:** gubitak ručnog unosa pri ponovnom uvozu/preračunu; automatski izračun koji tiho prepisuje ručni override; dvostruko zbrajanje Grupa s više stavki; vrijednost bez traga.
+- **Rule:** `franko_sumska_cesta_ukupno` je grupni iznos s provenijencijom `izracunato` ili `rucno`, uz status i trag; `napomena` je ručno polje. Automatski izračun puni samo `izracunato`; ručni override se ne prepisuje bez izričitog dijaloga. `franko_eur_m3` i `placeno_vise` izvode se pri čitanju i ne spremaju kao izvor istine. Re-import ne smije izgubiti ručni override; grupni iznos agregira se jednom po Grupi, ne po stavci.
 
 ### AD-5 — Jedan pobjednik po prodanoj grupi
 - **Binds:** FR-7, FR-8, SM-2
@@ -134,4 +134,4 @@ nadmetanja-ogulin/
 - Konačan redoslijed Excel stupaca prema starom SVE (bez Otprema DA/ponavljano) — uskladiti na prvom exportu.
 - Embedding u `pracenje-dispozicija` (mount routera, auth, zajednički deploy) — eksplicitno odgođeno.
 - Automatski raspored (petak 18:00) — v2.
-- Automatski izračun franko šumske ceste iz cjenika — v2.
+- Automatski izračun franko šumske ceste iz cjenika — preuzet u inkrement `architecture-cjenik-vrijednost-na-ps-2026-12-14`.

@@ -332,3 +332,104 @@ def set_odustajanje(conn: sqlite3.Connection, grupa_id: int, odustao: bool) -> N
         (1 if odustao else 0, int(grupa_id)),
     )
     conn.commit()
+
+
+def insert_cjenik_verzija(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = False) -> int:
+    cur = conn.execute(
+        """
+        INSERT INTO cjenik_verzija
+            (status, naziv, datum_primjene, izvor, sha256, izvorni_naziv_datoteke,
+             datoteka_putanja, broj_redaka, uvezeno_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(record["status"]),
+            str(record["naziv"]),
+            str(record["datum_primjene"]),
+            str(record["izvor"]),
+            str(record["sha256"]),
+            str(record["izvorni_naziv_datoteke"]),
+            str(record["datoteka_putanja"]),
+            int(record["broj_redaka"]),
+            str(record["uvezeno_at"]),
+        ),
+    )
+    if commit:
+        conn.commit()
+    return int(cur.lastrowid)
+
+
+def update_cjenik_verzija_putanja(
+    conn: sqlite3.Connection, verzija_id: int, putanja: str, *, commit: bool = False
+) -> None:
+    conn.execute(
+        "UPDATE cjenik_verzija SET datoteka_putanja = ? WHERE id = ?",
+        (str(putanja), int(verzija_id)),
+    )
+    if commit:
+        conn.commit()
+
+
+def insert_cjenik_stavka(
+    conn: sqlite3.Connection, verzija_id: int, record: dict[str, Any], *, commit: bool = False
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO cjenik_stavka
+            (verzija_id, sifra, vrsta, sortiment, razred, cijena, redni_broj)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            int(verzija_id),
+            str(record["sifra"]),
+            record.get("vrsta"),
+            record.get("sortiment"),
+            record.get("razred"),
+            float(record["cijena"]),
+            int(record["redni_broj"]),
+        ),
+    )
+    if commit:
+        conn.commit()
+
+
+def list_cjenik_verzije(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT id, status, naziv, datum_primjene, izvor, sha256, izvorni_naziv_datoteke,
+               datoteka_putanja, broj_redaka, uvezeno_at
+        FROM cjenik_verzija
+        ORDER BY id DESC
+        """
+    )
+    return [dict(row) for row in cur.fetchall()]
+
+
+def get_cjenik_verzija(conn: sqlite3.Connection, verzija_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM cjenik_verzija WHERE id = ?", (int(verzija_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def list_cjenik_verzije_po_datumu(conn: sqlite3.Connection, datum_primjene: str) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        "SELECT id, status, naziv, datum_primjene FROM cjenik_verzija WHERE datum_primjene = ? ORDER BY id",
+        (str(datum_primjene),),
+    )
+    return [dict(row) for row in cur.fetchall()]
+
+
+def list_cjenik_stavke(
+    conn: sqlite3.Connection, verzija_id: int, *, limit: int | None = None
+) -> list[dict[str, Any]]:
+    q = """
+        SELECT sifra, vrsta, sortiment, razred, cijena, redni_broj
+        FROM cjenik_stavka
+        WHERE verzija_id = ?
+        ORDER BY redni_broj
+    """
+    params: list[Any] = [int(verzija_id)]
+    if limit is not None:
+        q += " LIMIT ?"
+        params.append(int(limit))
+    cur = conn.execute(q, params)
+    return [dict(row) for row in cur.fetchall()]

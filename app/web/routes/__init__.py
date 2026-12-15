@@ -18,7 +18,7 @@ from app.services.local_import_service import (
 from app.services.portal_service import fetch_new_auctions, import_portal_auction
 
 router = APIRouter()
-templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
 
 
 def _data_dir(request: Request) -> str:
