@@ -37,7 +37,8 @@ def update_nadmetanje_log(conn: sqlite3.Connection, nadmetanje_id: int, record: 
         """
         UPDATE nadmetanja
         SET godina = ?, broj_nadmetanja = ?, datum_nadmetanja = ?, datum_provjere = ?,
-            status = ?, pdf_objava_putanja = ?, pdf_zapisnik_putanja = ?, napomena = ?
+            status = ?, pdf_objava_putanja = ?, pdf_zapisnik_putanja = ?, napomena = ?,
+            portal_key = COALESCE(?, portal_key)
         WHERE id = ?
         """,
         (
@@ -49,6 +50,7 @@ def update_nadmetanje_log(conn: sqlite3.Connection, nadmetanje_id: int, record: 
             record.get("pdf_objava_putanja"),
             record.get("pdf_zapisnik_putanja"),
             record.get("napomena"),
+            record.get("portal_key"),
             int(nadmetanje_id),
         ),
     )
@@ -57,26 +59,16 @@ def update_nadmetanje_log(conn: sqlite3.Connection, nadmetanje_id: int, record: 
 
 
 def list_nadmetanja_log(conn: sqlite3.Connection, godina: Optional[int] = None) -> list[dict[str, Any]]:
+    base = """
+            SELECT id, godina, broj_nadmetanja, datum_nadmetanja, datum_provjere, status,
+                   pdf_objava_putanja, pdf_zapisnik_putanja, napomena,
+                   datum_otvaranja, datum_otvaranja_izvor, datum_otvaranja_dohvaceno_at, portal_key, cjenik_status
+            FROM nadmetanja
+    """
     if godina is None:
-        cur = conn.execute(
-            """
-            SELECT id, godina, broj_nadmetanja, datum_nadmetanja, datum_provjere, status,
-                   pdf_objava_putanja, pdf_zapisnik_putanja, napomena
-            FROM nadmetanja
-            ORDER BY godina DESC, datum_provjere DESC, id DESC
-            """
-        )
+        cur = conn.execute(base + " ORDER BY godina DESC, datum_provjere DESC, id DESC")
     else:
-        cur = conn.execute(
-            """
-            SELECT id, godina, broj_nadmetanja, datum_nadmetanja, datum_provjere, status,
-                   pdf_objava_putanja, pdf_zapisnik_putanja, napomena
-            FROM nadmetanja
-            WHERE godina = ?
-            ORDER BY datum_provjere DESC, id DESC
-            """,
-            (int(godina),),
-        )
+        cur = conn.execute(base + " WHERE godina = ? ORDER BY datum_provjere DESC, id DESC", (int(godina),))
     return [dict(row) for row in cur.fetchall()]
 
 
@@ -89,11 +81,80 @@ def get_nadmetanje_by_key(conn: sqlite3.Connection, godina: int, broj_nadmetanja
     return dict(row) if row else None
 
 
+def update_nadmetanje_datum_otvaranja(
+    conn: sqlite3.Connection,
+    nadmetanje_id: int,
+    *,
+    datum_otvaranja: str | None,
+    izvor: str | None,
+    dohvaceno_at: str | None,
+    portal_key: str | None = None,
+    cjenik_status: str | None = None,
+    commit: bool = True,
+) -> None:
+    conn.execute(
+        """
+        UPDATE nadmetanja
+        SET datum_otvaranja=?, datum_otvaranja_izvor=?, datum_otvaranja_dohvaceno_at=?,
+            portal_key=COALESCE(?, portal_key),
+            cjenik_status=COALESCE(?, cjenik_status)
+        WHERE id=?
+        """,
+        (datum_otvaranja, izvor, dohvaceno_at, portal_key, cjenik_status, int(nadmetanje_id)),
+    )
+    if commit:
+        conn.commit()
+
+
 def delete_parsed_records(conn: sqlite3.Connection, nadmetanje_id: int, *, commit: bool = False) -> None:
     conn.execute("DELETE FROM grupe_prodane WHERE nadmetanje_id = ?", (int(nadmetanje_id),))
     conn.execute("DELETE FROM grupe_neprodane WHERE nadmetanje_id = ?", (int(nadmetanje_id),))
     if commit:
         conn.commit()
+
+
+def upsert_paket(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = True) -> int:
+    conn.execute(
+        """
+        INSERT INTO paketi (nadmetanje_id, grupa_id, naziv, izvor, status, lokalna_putanja, sha256, velicina_b, preuzet_at, napomena)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(nadmetanje_id, naziv, izvor) DO UPDATE SET
+            grupa_id=COALESCE(excluded.grupa_id, paketi.grupa_id),
+            status=excluded.status,
+            lokalna_putanja=excluded.lokalna_putanja,
+            sha256=excluded.sha256,
+            velicina_b=excluded.velicina_b,
+            preuzet_at=excluded.preuzet_at,
+            napomena=excluded.napomena
+        """,
+        (
+            int(record["nadmetanje_id"]),
+            record.get("grupa_id"),
+            str(record["naziv"]),
+            str(record["izvor"]),
+            str(record["status"]),
+            record.get("lokalna_putanja"),
+            record.get("sha256"),
+            record.get("velicina_b"),
+            record.get("preuzet_at"),
+            record.get("napomena"),
+        ),
+    )
+    row = conn.execute(
+        "SELECT id FROM paketi WHERE nadmetanje_id=? AND naziv=? AND izvor=?",
+        (int(record["nadmetanje_id"]), str(record["naziv"]), str(record["izvor"])),
+    ).fetchone()
+    if commit:
+        conn.commit()
+    return int(row["id"])
+
+
+def list_paketi(conn: sqlite3.Connection, nadmetanje_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        "SELECT * FROM paketi WHERE nadmetanje_id=? ORDER BY preuzet_at DESC, id DESC",
+        (int(nadmetanje_id),),
+    )
+    return [dict(r) for r in cur.fetchall()]
 
 
 def get_manual_fields_map(conn: sqlite3.Connection, nadmetanje_id: int) -> dict[tuple[int, str, int], dict[str, Any]]:
@@ -198,9 +259,10 @@ def insert_grupa_neprodana(conn: sqlite3.Connection, nadmetanje_id: int, record:
 
 def list_prodane_grupe(conn: sqlite3.Connection, godina: int, *, include_odustale: bool = False) -> list[dict[str, Any]]:
     q = """
-        SELECT n.godina, n.broj_nadmetanja, g.*
+        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status, ir.razlog AS izracun_razlog
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        LEFT JOIN izracun_rezultat ir ON ir.grupa_id = g.id
         WHERE n.godina = ?
     """
     if not include_odustale:
@@ -253,9 +315,10 @@ def list_prodane_filtered(
     include_odustale: bool = False,
 ) -> list[dict[str, Any]]:
     q = """
-        SELECT n.godina, n.broj_nadmetanja, g.*
+        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status, ir.razlog AS izracun_razlog
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        LEFT JOIN izracun_rezultat ir ON ir.grupa_id = g.id
         WHERE n.godina = ?
     """
     params: list[Any] = [int(godina)]
@@ -396,11 +459,13 @@ def insert_cjenik_stavka(
 def list_cjenik_verzije(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     cur = conn.execute(
         """
-        SELECT id, status, naziv, datum_primjene, izvor, sha256, izvorni_naziv_datoteke,
-               datoteka_putanja, broj_redaka, uvezeno_at, pdf_izvorni_naziv_datoteke, pdf_sha256,
-               pdf_putanja, pdf_uvezeno_at, validirano_at
-        FROM cjenik_verzija
-        ORDER BY id DESC
+        SELECT v.id, v.status, v.naziv, v.datum_primjene, v.izvor, v.sha256, v.izvorni_naziv_datoteke,
+               v.datoteka_putanja, v.broj_redaka, v.uvezeno_at, v.pdf_izvorni_naziv_datoteke, v.pdf_sha256,
+               v.pdf_putanja, v.pdf_uvezeno_at, v.validirano_at, v.aktivirano_at,
+               (SELECT COUNT(*) FROM cjenik_validacija_rezultat r WHERE r.verzija_id=v.id) AS validacija_ukupno,
+               (SELECT SUM(CASE WHEN r.prolaz=1 THEN 1 ELSE 0 END) FROM cjenik_validacija_rezultat r WHERE r.verzija_id=v.id) AS validacija_prolaz
+        FROM cjenik_verzija v
+        ORDER BY v.id DESC
         """
     )
     return [dict(row) for row in cur.fetchall()]
@@ -566,3 +631,94 @@ def list_cjenik_aktivacije(conn: sqlite3.Connection, verzija_id: int) -> list[di
         (int(verzija_id),),
     )
     return [dict(row) for row in cur.fetchall()]
+
+def upsert_izracun_rezultat(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = False) -> int:
+    conn.execute(
+        """
+        INSERT INTO izracun_rezultat (grupa_id, cjenik_verzija_id, status, razlog, vrijednost_ps, izracunato_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(grupa_id) DO UPDATE SET
+            cjenik_verzija_id=excluded.cjenik_verzija_id,
+            status=excluded.status,
+            razlog=excluded.razlog,
+            vrijednost_ps=excluded.vrijednost_ps,
+            izracunato_at=excluded.izracunato_at
+        """,
+        (
+            int(record["grupa_id"]),
+            record.get("cjenik_verzija_id"),
+            str(record["status"]),
+            record.get("razlog"),
+            record.get("vrijednost_ps"),
+            str(record["izracunato_at"]),
+        ),
+    )
+    row = conn.execute("SELECT id FROM izracun_rezultat WHERE grupa_id = ?", (int(record["grupa_id"]),)).fetchone()
+    if commit:
+        conn.commit()
+    return int(row["id"])
+
+
+def replace_izracun_stavke(conn: sqlite3.Connection, rezultat_id: int, rows: list[dict[str, Any]], *, commit: bool = False) -> None:
+    conn.execute("DELETE FROM izracun_stavka WHERE rezultat_id = ?", (int(rezultat_id),))
+    for r in rows:
+        conn.execute(
+            """
+            INSERT INTO izracun_stavka
+                (rezultat_id, rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps, vrijednost, status, razlog, cjenik_stavka_sifra)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(rezultat_id),
+                int(r["rb"]),
+                r.get("vrsta_drva"),
+                r.get("kds"),
+                r.get("razred"),
+                r.get("kolicina_m3"),
+                r.get("cijena_ps"),
+                r.get("vrijednost"),
+                str(r["status"]),
+                r.get("razlog"),
+                r.get("cjenik_stavka_sifra"),
+            ),
+        )
+    if commit:
+        conn.commit()
+
+
+def get_izracun_za_grupu(conn: sqlite3.Connection, grupa_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT ir.*, cv.naziv AS cjenik_naziv, cv.datum_primjene AS cjenik_datum_primjene
+        FROM izracun_rezultat ir
+        LEFT JOIN cjenik_verzija cv ON cv.id = ir.cjenik_verzija_id
+        WHERE ir.grupa_id = ?
+        """,
+        (int(grupa_id),),
+    ).fetchone()
+    if not row:
+        return None
+    result = dict(row)
+    stavke = conn.execute(
+        """
+        SELECT rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps, vrijednost, status, razlog, cjenik_stavka_sifra
+        FROM izracun_stavka WHERE rezultat_id = ? ORDER BY rb
+        """,
+        (int(result["id"]),),
+    ).fetchall()
+    result["stavke"] = [dict(s) for s in stavke]
+    return result
+
+
+def list_grupe_za_izracun(conn: sqlite3.Connection, godina: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT g.id, g.vrsta_drva, g.kds, g.kolicina_m3, n.datum_nadmetanja, n.godina
+        FROM grupe_prodane g
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE n.godina = ? AND COALESCE(g.odustao,0)=0
+        ORDER BY g.id
+        """,
+        (int(godina),),
+    )
+    return [dict(r) for r in cur.fetchall()]

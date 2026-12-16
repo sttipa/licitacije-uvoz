@@ -92,6 +92,7 @@ def get_cjenik_detalj(data_dir: str | Path, verzija_id: int) -> dict[str, Any] |
             "verzija": verzija,
             "stavke": list_cjenik_stavke(conn, verzija_id, limit=100),
             "validacija": list_cjenik_validacija_rezultati(conn, verzija_id),
+            "aktivacije": list_cjenik_aktivacije(conn, verzija_id),
         }
     finally:
         conn.close()

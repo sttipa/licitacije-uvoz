@@ -116,18 +116,24 @@
   {% if verzije %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>ID</th><th>Status</th><th>Naziv</th><th>Datum primjene</th><th>Izvor</th><th>Redaka</th><th>Vrijeme uvoza</th><th>Validacija</th><th>Detalj</th></tr></thead>
+    <thead><tr><th>ID</th><th>Status</th><th>Naziv</th><th>Datum primjene</th><th>Izvor</th><th>Redaka</th><th>Vrijeme uvoza</th><th>Validirano</th><th>Aktivirano</th><th>Detalj</th></tr></thead>
     <tbody>
       {% for v in verzije %}
       <tr>
         <td>{{ v.id }}</td>
-        <td class="{% if v.status == 'aktivna' %}ok{% elif v.status == 'validirana' %}warn{% else %}err{% endif %}">{{ v.status }}</td>
+        <td class="{% if v.status == 'aktivna' %}ok{% elif v.status == 'validirana' %}warn{% else %}err{% endif %}">
+          {{ v.status }}{% if v.status == 'aktivna' %} <strong>(AKTIVNA)</strong>{% endif %}
+        </td>
         <td>{{ v.naziv }}</td>
         <td>{{ v.datum_primjene }}</td>
         <td>{{ v.izvor }}</td>
         <td class="num">{{ v.broj_redaka }}</td>
         <td>{{ v.uvezeno_at }}</td>
-        <td>{{ v.validirano_at or '' }}</td>
+        <td>
+          {% if v.validacija_ukupno %}{{ v.validacija_prolaz }}/{{ v.validacija_ukupno }}{% endif %}
+          {{ v.validirano_at or '' }}
+        </td>
+        <td>{{ v.aktivirano_at or '' }}</td>
         <td><a href="/admin/cjenik/{{ v.id }}">Otvori</a></td>
       </tr>
       {% endfor %}
@@ -135,24 +141,26 @@
   </table>
   </div>
   {% else %}
-  <div class="empty">Nema uvezenih verzija cjenika.</div>
+  <div class="empty">Nema uvezenih verzija cjenika. <a href="/admin/cjenik">Uvezi prvu verziju (DBF nacrt)</a>.</div>
   {% endif %}
 
   {% if detalj and detalj.verzija %}
   <div class="card">
     <h2 style="margin-top:0">Detalj verzije #{{ detalj.verzija.id }}</h2>
     <ul class="meta">
-      <li>Status: {{ detalj.verzija.status }}</li>
+      <li>Status: <strong>{{ detalj.verzija.status }}</strong>{% if detalj.verzija.status == 'aktivna' %} (aktivna verzija){% endif %}</li>
       <li>Naziv: {{ detalj.verzija.naziv }}</li>
       <li>Datum primjene: {{ detalj.verzija.datum_primjene }}</li>
       <li>Izvor: {{ detalj.verzija.izvor }}</li>
       <li>Izvorni naziv datoteke: {{ detalj.verzija.izvorni_naziv_datoteke }}</li>
-      <li>SHA-256: <code>{{ detalj.verzija.sha256 }}</code></li>
+      <li>SHA-256 (DBF): <code>{{ detalj.verzija.sha256 }}</code></li>
       <li>Vrijeme uvoza: {{ detalj.verzija.uvezeno_at }}</li>
       <li>Broj uvezenih redaka: {{ detalj.verzija.broj_redaka }}</li>
-      <li>Kopija datoteke: <code>{{ detalj.verzija.datoteka_putanja }}</code></li>
+      <li>Kopija datoteke (data_dir): <code>{{ detalj.verzija.datoteka_putanja }}</code></li>
       {% if detalj.verzija.pdf_izvorni_naziv_datoteke %}<li>PDF: {{ detalj.verzija.pdf_izvorni_naziv_datoteke }}</li>{% endif %}
       {% if detalj.verzija.pdf_sha256 %}<li>PDF SHA-256: <code>{{ detalj.verzija.pdf_sha256 }}</code></li>{% endif %}
+      {% if detalj.verzija.pdf_putanja %}<li>PDF kopija: <code>{{ detalj.verzija.pdf_putanja }}</code></li>{% endif %}
+      {% if detalj.verzija.pdf_uvezeno_at %}<li>PDF uvezen: {{ detalj.verzija.pdf_uvezeno_at }}</li>{% endif %}
       {% if detalj.verzija.validirano_at %}<li>Validirano: {{ detalj.verzija.validirano_at }}</li>{% endif %}
       {% if detalj.verzija.aktivirano_at %}<li>Aktivirano: {{ detalj.verzija.aktivirano_at }}</li>{% endif %}
     </ul>

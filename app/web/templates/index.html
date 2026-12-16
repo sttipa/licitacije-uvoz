@@ -166,13 +166,30 @@
     {% endif %}
   </div>
 
+  {% if last_import and (last_import.datum_info or last_import.datum_error or last_import.paket_info or last_import.paket_error) %}
+  <div class="card">
+    {% if last_import.datum_info %}
+      <p class="ok"><strong>Datum otvaranja dohvacen:</strong> {{ last_import.datum_info.datum_otvaranja }} (izvor: {{ last_import.datum_info.izvor }}). Cjenik: {{ last_import.datum_info.cjenik_status }}{% if last_import.datum_info.cjenik %} ({{ last_import.datum_info.cjenik.naziv }}, {{ last_import.datum_info.cjenik.datum_primjene }}){% endif %}</p>
+    {% endif %}
+    {% if last_import.datum_error %}
+      <p class="err"><strong>Datum otvaranja nije dohvacen:</strong> {{ last_import.datum_error }}</p>
+    {% endif %}
+    {% if last_import.paket_info %}
+      <p class="ok"><strong>Paket:</strong> {{ last_import.paket_info.status }} {{ last_import.paket_info.naziv or (last_import.paket_info.paket.naziv if last_import.paket_info.paket else '') }}{% if last_import.paket_info.poruka %} - {{ last_import.paket_info.poruka }}{% endif %}</p>
+    {% endif %}
+    {% if last_import.paket_error %}
+      <p class="err"><strong>Paket greska:</strong> {{ last_import.paket_error }}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
   <h2>Dnevnik uvoza</h2>
   {% if logs %}
   <div class="table-wrap">
   <table>
     <thead>
       <tr>
-        <th>Godina</th><th>Broj</th><th>Datum provjere</th><th>Status</th><th>PDF objava</th><th>PDF zapisnik</th><th>Napomena</th>
+        <th>Godina</th><th>Broj</th><th>Datum provjere</th><th>Datum otvaranja</th><th>Cjenik</th><th>Status</th><th>PDF objava</th><th>PDF zapisnik</th><th>Napomena</th><th>Akcija</th>
       </tr>
     </thead>
     <tbody>
@@ -181,10 +198,50 @@
         <td>{{ row.godina }}</td>
         <td>{{ row.broj_nadmetanja }}</td>
         <td>{{ row.datum_provjere }}</td>
+        <td>{{ row.datum_otvaranja or '' }}</td>
+        <td class="{% if row.cjenik_status == 'ok' %}ok{% elif row.cjenik_status == 'nema_cjenika_za_datum' %}err{% else %}warn{% endif %}">{{ row.cjenik_status or '' }}</td>
         <td class="status {% if row.status == 'uvezeno' %}ok{% elif row.status == 'greska' %}err{% else %}warn{% endif %}">{{ row.status }}</td>
         <td>{{ row.pdf_objava_putanja or "" }}</td>
         <td>{{ row.pdf_zapisnik_putanja or "" }}</td>
         <td>{{ row.napomena or "" }}</td>
+        <td>
+          <form method="post" action="/nadmetanja/{{ row.id }}/dohvati-datum" style="display:inline;">
+            <input type="hidden" name="godina" value="{{ selected_year }}">
+            <input type="hidden" name="tab" value="{{ tab }}">
+            <button type="submit">Dohvati datum</button>
+          </form>
+          <details style="margin-top:6px;">
+            <summary>Paket</summary>
+            <form method="post" action="/nadmetanja/{{ row.id }}/paket-lokalno" style="margin-top:4px;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="tab" value="{{ tab }}">
+              <input type="text" name="paket_path" placeholder="C:\...\paket.zip" style="width:220px;">
+              <label><input type="checkbox" name="confirm_overwrite" value="1"> zamijeni</label>
+              <button type="submit">Uvezi lokalno</button>
+            </form>
+            <form method="post" action="/nadmetanja/{{ row.id }}/paket-url" style="margin-top:4px;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="tab" value="{{ tab }}">
+              <input type="text" name="paket_url_value" placeholder="https://.../paket.zip" style="width:220px;">
+              <input type="text" name="username" placeholder="korisnik (opcionalno)" style="width:140px;">
+              <input type="password" name="password" placeholder="lozinka (opcionalno)" style="width:140px;">
+              <label><input type="checkbox" name="confirm_overwrite" value="1"> zamijeni</label>
+              <button type="submit">Preuzmi URL</button>
+            </form>
+            {% set pkts = paketi_by_nadmetanje.get(row.id, []) if paketi_by_nadmetanje else [] %}
+            {% if pkts %}
+              <ul>
+                {% for p in pkts %}
+                  <li class="{% if p.status == 'preuzet' %}ok{% elif p.status == 'greska' %}err{% else %}warn{% endif %}">
+                    {{ p.izvor }} / {{ p.naziv }} / {{ p.status }}{% if p.preuzet_at %} / {{ p.preuzet_at }}{% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <div class="muted">Nema paketa.</div>
+            {% endif %}
+          </details>
+        </td>
       </tr>
       {% endfor %}
     </tbody>
@@ -372,9 +429,20 @@
       <div class="box"><div class="label">Početno EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
       <div class="box"><div class="label">Izlicitirano EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
       <div class="box"><div class="label">Prosjek iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
-      <div class="box"><div class="label">Vrijednost na p.s. EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. EUR (rucni unos)</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. EUR (izracun)</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps_izracun) }}</div></div>
+      <div class="box"><div class="label">Placeno vise EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.placeno_vise) }}</div></div>
+      <div class="box"><div class="label">Pokrivenost izracuna</div><div class="value">{{ dashboard.totals.izracunato_grupa }}/{{ dashboard.totals.ukupno_grupa }}</div></div>
       <div class="box"><div class="label">Razlika (lic. - p.s.) EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
     </div>
+
+    <form method="post" action="/izracun/pokreni" style="margin-top:10px;">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
+      <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+      <button type="submit">Izracunaj vrijednost na p.s. ({{ selected_year }})</button>
+      <span class="muted">Racuna po grupama/prodanim linijama; koristi aktivni cjenik po datumu nadmetanja.</span>
+    </form>
   </div>
 
   <div class="card">

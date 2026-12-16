@@ -76,7 +76,7 @@ def admin_cjenik_page(request: Request, datum_primjene: str = ""):
 def admin_cjenik_detalj(request: Request, verzija_id: int):
     detalj = get_cjenik_detalj(_data_dir(request), verzija_id)
     if detalj is None:
-        detalj = {"verzija": None, "stavke": [], "validacija": []}
+        detalj = {"verzija": None, "stavke": [], "validacija": [], "aktivacije": []}
     return templates.TemplateResponse(
         request,
         "admin/cjenik.html",
@@ -110,7 +110,7 @@ def admin_cjenik_validate(request: Request, verzija_id: int, pdf_path: str = For
         error = str(exc)
     detalj = get_cjenik_detalj(data_dir, verzija_id)
     if detalj is None:
-        detalj = {"verzija": None, "stavke": [], "validacija": []}
+        detalj = {"verzija": None, "stavke": [], "validacija": [], "aktivacije": []}
     return templates.TemplateResponse(
         request,
         "admin/cjenik.html",

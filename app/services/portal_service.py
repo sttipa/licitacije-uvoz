@@ -11,7 +11,7 @@ import httpx
 
 from app.services.local_import_service import import_local_folder
 from app.storage.db import get_connection, init_db
-from app.storage.repo import get_nadmetanje_by_key, insert_nadmetanje_log
+from app.storage.repo import get_nadmetanje_by_key, insert_nadmetanje_log, update_nadmetanje_datum_otvaranja, upsert_paket, list_paketi
 
 PORTAL_BASE = "https://nadmetanja.hrsume.hr/"
 DEFAULT_TIMEOUT = 15.0
@@ -25,8 +25,13 @@ _PDF_HREF_RE = re.compile(
     r'href="(?P<href>[^"]+\.pdf)"[^>]*>(?P<text>.*?)</a>',
     re.IGNORECASE | re.DOTALL,
 )
-_BROJ_RE = re.compile(r"\b(20\d{2})\s*[-/]\s*(\d{1,3})\b")
-_TITLE_BROJ_RE = re.compile(r"BROJ\s+(20\d{2})\s*[-/]\s*(\d{1,3})", re.IGNORECASE)
+_BROJ_RE = re.compile(r"(?<!\d)(20\d{2})\s*[-/_]\s*(\d{1,3})(?!\d)")
+_TITLE_BROJ_RE = re.compile(r"BROJ\s+(20\d{2})\s*[-/_]\s*(\d{1,3})", re.IGNORECASE)
+
+_DATUM_OTVARANJA_RE = re.compile(
+    r"Datum\s+otvaranja[^0-9]{0,40}(\d{1,2})[.\-/](\d{1,2})[.\-/](20\d{2})(?:\.?\s*(?:u|godine)?\s*(\d{1,2}):(\d{2}))?",
+    re.IGNORECASE,
+)
 
 
 def _clean_text(value: str) -> str:
@@ -84,6 +89,21 @@ def _classify_pdf(href: str, text: str) -> str | None:
     return None
 
 
+def _parse_datum_otvaranja(html: str) -> str | None:
+    text = _clean_text(html)
+    m = _DATUM_OTVARANJA_RE.search(text)
+    if not m:
+        return None
+    d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hh = int(m.group(4)) if m.group(4) else 0
+    mm = int(m.group(5)) if m.group(5) else 0
+    try:
+        dt = datetime(y, mo, d, hh, mm)
+    except ValueError:
+        return None
+    return dt.isoformat(timespec="minutes")
+
+
 def parse_prikaz_page(html: str, page_url: str) -> dict[str, Any]:
     objava_url = None
     zapisnik_url = None
@@ -102,13 +122,78 @@ def parse_prikaz_page(html: str, page_url: str) -> dict[str, Any]:
         if bm:
             godina = int(bm.group(1))
             broj = str(int(bm.group(2)))
+    if not godina or not broj:
+        bm = _BROJ_RE.search(page_url) or _BROJ_RE.search(_clean_text(html))
+        if bm:
+            godina = godina or int(bm.group(1))
+            broj = broj or str(int(bm.group(2)))
     return {
         "objava_url": objava_url,
         "zapisnik_url": zapisnik_url,
         "godina": godina,
         "broj_nadmetanja": broj,
+        "datum_otvaranja": _parse_datum_otvaranja(html),
     }
 
+
+
+def fetch_datum_otvaranja_for_nadmetanje(
+    conn,
+    nadmetanje_id: int,
+    *,
+    client: httpx.Client | None = None,
+    base_url: str = PORTAL_BASE,
+) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM nadmetanja WHERE id=?", (int(nadmetanje_id),)).fetchone()
+    if row is None:
+        raise ValueError("Nadmetanje ne postoji.")
+    nad = dict(row)
+    godina = nad.get("godina")
+    broj = str(nad.get("broj_nadmetanja") or "")
+    key = nad.get("portal_key")
+    http, owns = _client(client)
+    try:
+        page_url = None
+        if key:
+            page_url = urljoin(base_url, f"prikaz.asp?kljucnaRijec={key}")
+        else:
+            for page in [base_url, urljoin(base_url, "indexArhivaNadmetanja.asp")]:
+                try:
+                    resp = http.get(page)
+                    resp.raise_for_status()
+                except Exception:
+                    continue
+                for item in parse_portal_list(resp.text, base_url=page):
+                    if str(item.get("godina")) == str(godina) and str(item.get("broj_nadmetanja")) == str(broj):
+                        key = item.get("key")
+                        page_url = item.get("url")
+                        break
+                if page_url:
+                    break
+        if not page_url:
+            raise ValueError("Nije prona?ena poveznica na portal za odabrano nadmetanje.")
+        resp = http.get(page_url)
+        resp.raise_for_status()
+        details = parse_prikaz_page(resp.text, page_url)
+        datum = details.get("datum_otvaranja")
+        if not datum:
+            raise ValueError("Datum otvaranja nije prona?en na stranici portala.")
+        dohvaceno_at = datetime.now().isoformat(timespec="seconds")
+        from app.storage.repo import update_nadmetanje_datum_otvaranja
+        update_nadmetanje_datum_otvaranja(
+            conn,
+            int(nadmetanje_id),
+            datum_otvaranja=datum,
+            izvor=page_url,
+            dohvaceno_at=dohvaceno_at,
+            portal_key=key,
+            cjenik_status=None,
+            commit=True,
+        )
+        return {"nadmetanje_id": int(nadmetanje_id), "datum_otvaranja": datum, "izvor": page_url, "dohvaceno_at": dohvaceno_at, "portal_key": key}
+    finally:
+        if owns:
+            http.close()
 
 def fetch_new_auctions(
     data_dir: str | Path = "data",
@@ -319,7 +404,18 @@ def import_portal_auction(
                     "summary": {"uvezeno": 0, "preskoceno": 0, "greska": 1, "nema_ogulin_podataka": 0, "za_potvrdu": []},
                 }
 
-            return import_local_folder(tmp_dir, data_dir=data_dir, confirm_overwrite=confirm_overwrite)
+            result = import_local_folder(tmp_dir, data_dir=data_dir, confirm_overwrite=confirm_overwrite)
+            db_path = init_db(data_dir)
+            conn = get_connection(db_path)
+            try:
+                conn.execute(
+                    "UPDATE nadmetanja SET portal_key=? WHERE godina=? AND broj_nadmetanja=? AND (portal_key IS NULL OR portal_key='')",
+                    (str(key), int(godina), str(broj)),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            return result
     finally:
         if owns:
             http.close()

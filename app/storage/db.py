@@ -101,6 +101,54 @@ CREATE TABLE IF NOT EXISTS cjenik_aktivacija (
 );
 """
 
+CREATE_PAKETI = """
+CREATE TABLE IF NOT EXISTS paketi (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nadmetanje_id INTEGER NOT NULL REFERENCES nadmetanja(id) ON DELETE CASCADE,
+    grupa_id INTEGER REFERENCES grupe_prodane(id) ON DELETE SET NULL,
+    naziv TEXT NOT NULL,
+    izvor TEXT NOT NULL CHECK (izvor IN ('portal','lokalno')),
+    status TEXT NOT NULL,
+    lokalna_putanja TEXT,
+    sha256 TEXT,
+    velicina_b INTEGER,
+    preuzet_at TEXT,
+    napomena TEXT,
+    UNIQUE (nadmetanje_id, naziv, izvor)
+);
+"""
+
+
+CREATE_IZRACUN_REZULTAT = """
+CREATE TABLE IF NOT EXISTS izracun_rezultat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    grupa_id INTEGER NOT NULL REFERENCES grupe_prodane(id) ON DELETE CASCADE,
+    cjenik_verzija_id INTEGER REFERENCES cjenik_verzija(id),
+    status TEXT NOT NULL,
+    razlog TEXT,
+    vrijednost_ps REAL,
+    izracunato_at TEXT NOT NULL,
+    UNIQUE (grupa_id)
+);
+"""
+
+CREATE_IZRACUN_STAVKA = """
+CREATE TABLE IF NOT EXISTS izracun_stavka (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rezultat_id INTEGER NOT NULL REFERENCES izracun_rezultat(id) ON DELETE CASCADE,
+    rb INTEGER NOT NULL,
+    vrsta_drva TEXT,
+    kds TEXT,
+    razred TEXT,
+    kolicina_m3 REAL,
+    cijena_ps REAL,
+    vrijednost REAL,
+    status TEXT NOT NULL,
+    razlog TEXT,
+    cjenik_stavka_sifra TEXT
+);
+"""
+
 CREATE_CJENIK_STAVKA = """
 CREATE TABLE IF NOT EXISTS cjenik_stavka (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,6 +216,9 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
 {CREATE_CJENIK_STAVKA}
 {CREATE_CJENIK_VALIDACIJA_REZULTAT}
 {CREATE_CJENIK_AKTIVACIJA}
+{CREATE_IZRACUN_REZULTAT}
+{CREATE_IZRACUN_STAVKA}
+{CREATE_PAKETI}
 CREATE INDEX IF NOT EXISTS idx_nadmetanja_godina ON nadmetanja(godina);
 CREATE INDEX IF NOT EXISTS idx_grupe_prodane_nadmetanje ON grupe_prodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_grupe_neprodane_nadmetanje ON grupe_neprodane(nadmetanje_id);
@@ -175,6 +226,8 @@ CREATE INDEX IF NOT EXISTS idx_cjenik_verzija_datum ON cjenik_verzija(datum_prim
 CREATE INDEX IF NOT EXISTS idx_cjenik_stavka_verzija ON cjenik_stavka(verzija_id);
 CREATE INDEX IF NOT EXISTS idx_cjenik_validacija_verzija ON cjenik_validacija_rezultat(verzija_id);
 CREATE INDEX IF NOT EXISTS idx_cjenik_aktivacija_verzija ON cjenik_aktivacija(verzija_id);
+CREATE INDEX IF NOT EXISTS idx_izracun_rezultat_grupa ON izracun_rezultat(grupa_id);
+CREATE INDEX IF NOT EXISTS idx_izracun_stavka_rezultat ON izracun_stavka(rezultat_id);
 """
 
 
@@ -247,6 +300,20 @@ def _migrate_cjenik_validacija(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE cjenik_verzija ADD COLUMN aktivirano_at TEXT")
 
 
+
+def ensure_nadmetanja_datum_otvaranja_columns(conn: sqlite3.Connection) -> None:
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(nadmetanja)").fetchall()}
+    for col, ddl in {
+        "datum_otvaranja": "ALTER TABLE nadmetanja ADD COLUMN datum_otvaranja TEXT",
+        "datum_otvaranja_izvor": "ALTER TABLE nadmetanja ADD COLUMN datum_otvaranja_izvor TEXT",
+        "datum_otvaranja_dohvaceno_at": "ALTER TABLE nadmetanja ADD COLUMN datum_otvaranja_dohvaceno_at TEXT",
+        "portal_key": "ALTER TABLE nadmetanja ADD COLUMN portal_key TEXT",
+        "cjenik_status": "ALTER TABLE nadmetanja ADD COLUMN cjenik_status TEXT",
+    }.items():
+        if col not in existing:
+            conn.execute(ddl)
+
+
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:
     db_path = resolve_db_path(data_dir, db_name)
     conn = get_connection(db_path)
@@ -255,6 +322,7 @@ def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) 
         _migrate_line_level_unique(conn)
         _migrate_add_odustao(conn)
         _migrate_cjenik_validacija(conn)
+        ensure_nadmetanja_datum_otvaranja_columns(conn)
         conn.commit()
     finally:
         conn.close()

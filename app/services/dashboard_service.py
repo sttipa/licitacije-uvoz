@@ -13,6 +13,8 @@ def build_dashboard(prodano: list[dict[str, Any]], neprodano: list[dict[str, Any
     sum_poc = sum(_num(r.get('pocetna_eur')) for r in prodano)
     sum_izl = sum(_num(r.get('izlicitirano_eur')) for r in prodano)
     sum_ps = sum(_num(r.get('franko_sumska_cesta_ukupno')) for r in prodano)
+    sum_vrijednost = sum(_num(r.get('vrijednost_ps_izracun')) for r in prodano if r.get('vrijednost_ps_izracun') is not None)
+    count_vrijednost = sum(1 for r in prodano if r.get('vrijednost_ps_izracun') is not None)
     pondered_pct = ((sum_izl / sum_poc - 1) * 100) if sum_poc else None
 
     totals = {
@@ -21,6 +23,10 @@ def build_dashboard(prodano: list[dict[str, Any]], neprodano: list[dict[str, Any
         'izlicitirano_eur': _r2(sum_izl),
         'pondered_pct': round(pondered_pct, 4) if pondered_pct is not None else None,
         'vrijednost_ps': _r2(sum_ps),
+        'vrijednost_ps_izracun': _r2(sum_vrijednost),
+        'placeno_vise': _r2(sum_izl - sum_vrijednost),
+        'izracunato_grupa': count_vrijednost,
+        'ukupno_grupa': len(prodano),
         'razlika_lic_ps': _r2(sum_izl - sum_ps),
     }
 

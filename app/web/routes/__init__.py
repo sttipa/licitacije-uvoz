@@ -15,7 +15,9 @@ from app.services.local_import_service import (
     save_franko,
     save_odustajanje,
 )
-from app.services.portal_service import fetch_new_auctions, import_portal_auction
+from app.services.izracun_service import izracunaj_godinu
+from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
+from app.services.paket_service import download_paket_url, import_local_paket, get_paketi_for_logs
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -54,6 +56,7 @@ def _render_uvoz(
         "neprodano": len(overview["neprodano"]),
         **status_counts,
     }
+    paketi_by_nadmetanje = get_paketi_for_logs(_data_dir(request), [int(r["id"]) for r in logs]) if logs else {}
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -72,6 +75,7 @@ def _render_uvoz(
             "filters": {"sumarija": "", "kupac": ""},
             "options": {"sumarije": [], "kupci": []},
             "dashboard": None,
+            "paketi_by_nadmetanje": paketi_by_nadmetanje,
         },
     )
 
@@ -232,6 +236,17 @@ def grupe_franko(
     return RedirectResponse(url=target + params, status_code=303)
 
 
+@router.post("/izracun/pokreni")
+def pokreni_izracun(
+    request: Request,
+    godina: int = Form(...),
+    sumarija: str = Form(""),
+    kupac: str = Form(""),
+):
+    izracunaj_godinu(_data_dir(request), godina)
+    return RedirectResponse(url=f"/dashboard?godina={godina}&sumarija={sumarija}&kupac={kupac}", status_code=303)
+
+
 @router.post("/grupe/odustajanje")
 def grupe_odustajanje(
     request: Request,
@@ -247,3 +262,94 @@ def grupe_odustajanje(
     target = "/dashboard" if next_page == "dashboard" else "/grupe"
     params = f"?godina={godina}&tab={tab}&sumarija={sumarija}&kupac={kupac}"
     return RedirectResponse(url=target + params, status_code=303)
+
+
+@router.post('/nadmetanja/{nadmetanje_id}/dohvati-datum')
+def dohvati_datum_otvaranja(
+    request: Request,
+    nadmetanje_id: int,
+    godina: int = Form(...),
+    tab: str = Form('prodano'),
+):
+    data_dir = _data_dir(request)
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    error = None
+    info = None
+    try:
+        old = conn.execute('SELECT datum_otvaranja FROM nadmetanja WHERE id=?', (int(nadmetanje_id),)).fetchone()
+        old_datum = old['datum_otvaranja'] if old else None
+        info = fetch_datum_otvaranja_for_nadmetanje(conn, nadmetanje_id)
+        from app.services.cjenik_service import odaberi_cjenik_za_datum
+        odabir = odaberi_cjenik_za_datum(data_dir, str(info['datum_otvaranja'])[:10])
+        status = 'ok' if odabir['status'] == 'ok' else 'nema_cjenika_za_datum'
+        conn.execute('UPDATE nadmetanja SET cjenik_status=? WHERE id=?', (status, int(nadmetanje_id)))
+        if old_datum and str(old_datum)[:10] != str(info['datum_otvaranja'])[:10]:
+            conn.execute(
+                '''
+                UPDATE izracun_rezultat
+                SET status='zastarjelo', razlog='Datum otvaranja promijenjen; pokrenite preracun.'
+                WHERE grupa_id IN (SELECT id FROM grupe_prodane WHERE nadmetanje_id=?)
+                  AND status='izracunato'
+                ''',
+                (int(nadmetanje_id),),
+            )
+        conn.commit()
+        info['cjenik_status'] = status
+        info['cjenik'] = odabir.get('verzija')
+    except Exception as exc:
+        conn.rollback()
+        error = str(exc)
+    finally:
+        conn.close()
+    last_import = {'results': [], 'summary': {'uvezeno':0,'preskoceno':0,'greska':0,'nema_ogulin_podataka':0,'za_potvrdu':[]}, 'datum_info': info, 'datum_error': error}
+    return _render_uvoz(request, godina=godina, tab=tab, import_result=last_import, portal_check={'items': [], 'errors': []})
+
+@router.post('/nadmetanja/{nadmetanje_id}/paket-lokalno')
+def paket_lokalno(
+    request: Request,
+    nadmetanje_id: int,
+    godina: int = Form(...),
+    tab: str = Form('prodano'),
+    paket_path: str = Form(''),
+    confirm_overwrite: bool = Form(False),
+):
+    error = None
+    info = None
+    try:
+        info = import_local_paket(_data_dir(request), nadmetanje_id, paket_path.strip(), confirm_overwrite=confirm_overwrite)
+    except Exception as exc:
+        error = str(exc)
+    last_import = {'results': [], 'summary': {'uvezeno':0,'preskoceno':0,'greska':0,'nema_ogulin_podataka':0,'za_potvrdu':[]}, 'paket_info': info, 'paket_error': error}
+    return _render_uvoz(request, godina=godina, tab=tab, import_result=last_import, portal_check={'items': [], 'errors': []})
+
+
+@router.post('/nadmetanja/{nadmetanje_id}/paket-url')
+def paket_url(
+    request: Request,
+    nadmetanje_id: int,
+    godina: int = Form(...),
+    tab: str = Form('prodano'),
+    paket_url_value: str = Form(''),
+    username: str = Form(''),
+    password: str = Form(''),
+    confirm_overwrite: bool = Form(False),
+):
+    error = None
+    info = None
+    try:
+        info = download_paket_url(
+            _data_dir(request),
+            nadmetanje_id,
+            paket_url_value.strip(),
+            confirm_overwrite=confirm_overwrite,
+            username=username.strip() or None,
+            password=password or None,
+        )
+    except Exception as exc:
+        error = str(exc)
+    finally:
+        password = ''  # do not retain
+    last_import = {'results': [], 'summary': {'uvezeno':0,'preskoceno':0,'greska':0,'nema_ogulin_podataka':0,'za_potvrdu':[]}, 'paket_info': info, 'paket_error': error}
+    return _render_uvoz(request, godina=godina, tab=tab, import_result=last_import, portal_check={'items': [], 'errors': []})
+
