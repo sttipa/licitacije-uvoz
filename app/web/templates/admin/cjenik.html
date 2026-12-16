@@ -56,6 +56,9 @@
         {% if error %}
     <p class="err"><strong>Greska:</strong> {{ error }}</p>
     {% endif %}
+    {% if activation %}
+    <p class="ok"><strong>Aktivacija uspjesna.</strong> Verzija #{{ activation.verzija_id }} je aktivna od {{ activation.aktivirano_at }}.</p>
+    {% endif %}
     {% if validation %}
     <div class="{% if validation.status == 'validirana' %}ok{% else %}err{% endif %}" style="margin-top:10px;">
       <strong>Validacija zavrsena.</strong> Verzija #{{ validation.verzija_id }} status={{ validation.status }}.
@@ -118,7 +121,7 @@
       {% for v in verzije %}
       <tr>
         <td>{{ v.id }}</td>
-        <td class="{% if v.status == 'aktivna' %}ok{% else %}warn{% endif %}">{{ v.status }}</td>
+        <td class="{% if v.status == 'aktivna' %}ok{% elif v.status == 'validirana' %}warn{% else %}err{% endif %}">{{ v.status }}</td>
         <td>{{ v.naziv }}</td>
         <td>{{ v.datum_primjene }}</td>
         <td>{{ v.izvor }}</td>
@@ -151,7 +154,18 @@
       {% if detalj.verzija.pdf_izvorni_naziv_datoteke %}<li>PDF: {{ detalj.verzija.pdf_izvorni_naziv_datoteke }}</li>{% endif %}
       {% if detalj.verzija.pdf_sha256 %}<li>PDF SHA-256: <code>{{ detalj.verzija.pdf_sha256 }}</code></li>{% endif %}
       {% if detalj.verzija.validirano_at %}<li>Validirano: {{ detalj.verzija.validirano_at }}</li>{% endif %}
+      {% if detalj.verzija.aktivirano_at %}<li>Aktivirano: {{ detalj.verzija.aktivirano_at }}</li>{% endif %}
     </ul>
+
+    {% if detalj.verzija.status == 'validirana' %}
+    <form method="post" action="/admin/cjenik/{{ detalj.verzija.id }}/activate" style="margin: 10px 0;">
+      <button type="submit">Aktiviraj validiranu verziju</button>
+    </form>
+    {% elif detalj.verzija.status == 'aktivna' %}
+    <p class="ok"><strong>Ova verzija je aktivna.</strong> Retci i cijene su zakljucani; nova izdanja unose se kao nova verzija.</p>
+    {% elif detalj.verzija.status == 'nacrt' %}
+    <p class="warn">Aktivacija je moguca tek nakon uspjesne validacije.</p>
+    {% endif %}
 
     <h3>Validacija nacrta prema PDF-u</h3>
     <form method="post" action="/admin/cjenik/{{ detalj.verzija.id }}/validate" class="row">
@@ -183,6 +197,26 @@
       </tbody>
     </table>
     </div>
+    {% endif %}
+
+    <h3>Povijest aktivacije</h3>
+    {% if detalj.aktivacije %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>ID</th><th>Aktivirano</th><th>Prethodna verzija</th></tr></thead>
+      <tbody>
+      {% for a in detalj.aktivacije %}
+        <tr>
+          <td>{{ a.id }}</td>
+          <td>{{ a.aktivirano_at }}</td>
+          <td>{{ a.prethodna_verzija_id or '' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <div class="empty">Nema zapisa aktivacije.</div>
     {% endif %}
     <h3>Stavke (prvih {{ detalj.stavke|length }})</h3>
     {% if detalj.stavke %}

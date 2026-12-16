@@ -522,3 +522,47 @@ def list_cjenik_validacija_rezultati(conn: sqlite3.Connection, verzija_id: int) 
         (int(verzija_id),),
     )
     return [dict(row) for row in cur.fetchall()]
+
+def get_aktivna_za_datum(conn: sqlite3.Connection, datum_primjene: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT * FROM cjenik_verzija
+        WHERE status = 'aktivna' AND datum_primjene = ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (str(datum_primjene),),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def insert_cjenik_aktivacija(
+    conn: sqlite3.Connection,
+    *,
+    verzija_id: int,
+    aktivirano_at: str,
+    prethodna_verzija_id: int | None,
+    commit: bool = False,
+) -> int:
+    cur = conn.execute(
+        """
+        INSERT INTO cjenik_aktivacija (verzija_id, aktivirano_at, prethodna_verzija_id)
+        VALUES (?, ?, ?)
+        """,
+        (int(verzija_id), str(aktivirano_at), prethodna_verzija_id),
+    )
+    if commit:
+        conn.commit()
+    return int(cur.lastrowid)
+
+
+def list_cjenik_aktivacije(conn: sqlite3.Connection, verzija_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT id, verzija_id, aktivirano_at, prethodna_verzija_id
+        FROM cjenik_aktivacija
+        WHERE verzija_id = ?
+        ORDER BY id DESC
+        """,
+        (int(verzija_id),),
+    )
+    return [dict(row) for row in cur.fetchall()]

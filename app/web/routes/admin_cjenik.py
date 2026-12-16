@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 from app.services.cjenik_service import (
     CjenikError,
     DUPLICAT_UPOZORENJE,
+    activate_version,
     get_cjenik_detalj,
     get_cjenik_pregled,
     import_draft,
@@ -38,6 +39,7 @@ def _render(
     *,
     result: dict | None = None,
     validation: dict | None = None,
+    activation: dict | None = None,
     error: str | None = None,
     datum_primjene: str = "",
     naziv: str = "",
@@ -54,6 +56,7 @@ def _render(
             "detalj": None,
             "result": result,
             "validation": validation,
+            "activation": activation,
             "error": error,
             "datum_upozorenje": _datum_upozorenje(data_dir, datum_primjene),
             "datum_primjene": datum_primjene,
@@ -83,6 +86,7 @@ def admin_cjenik_detalj(request: Request, verzija_id: int):
             "detalj": detalj,
             "result": None,
             "validation": None,
+            "activation": None,
             "error": None,
             "datum_upozorenje": None,
             "datum_primjene": "",
@@ -116,6 +120,7 @@ def admin_cjenik_validate(request: Request, verzija_id: int, pdf_path: str = For
             "detalj": detalj,
             "result": None,
             "validation": validation,
+            "activation": None,
             "error": error,
             "datum_upozorenje": None,
             "datum_primjene": "",
@@ -156,3 +161,35 @@ def admin_cjenik_import(
             dbf_path=source,
         )
     return _render(request, result=result, datum_primjene=datum_primjene)
+
+
+@router.post("/admin/cjenik/{verzija_id}/activate", response_class=HTMLResponse)
+def admin_cjenik_activate(request: Request, verzija_id: int):
+    data_dir = _data_dir(request)
+    try:
+        activation = activate_version(data_dir, verzija_id)
+        error = None
+    except CjenikError as exc:
+        activation = None
+        error = str(exc)
+    detalj = get_cjenik_detalj(data_dir, verzija_id)
+    if detalj is None:
+        detalj = {"verzija": None, "stavke": [], "validacija": [], "aktivacije": []}
+    return templates.TemplateResponse(
+        request,
+        "admin/cjenik.html",
+        {
+            "active_page": "cjenik",
+            "verzije": get_cjenik_pregled(data_dir)["verzije"],
+            "detalj": detalj,
+            "result": None,
+            "validation": None,
+            "activation": activation,
+            "error": error,
+            "datum_upozorenje": None,
+            "datum_primjene": "",
+            "naziv": "",
+            "izvor": "",
+            "dbf_path": "",
+        },
+    )

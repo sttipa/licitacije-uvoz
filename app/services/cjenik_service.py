@@ -18,10 +18,13 @@ from app.adapters.cjenik_pdf import PdfCjenikError, extract_control_samples
 from app.storage.db import get_connection, init_db
 from app.storage.repo import (
     delete_cjenik_validacija_rezultati,
+    get_aktivna_za_datum,
     get_cjenik_verzija,
+    insert_cjenik_aktivacija,
     insert_cjenik_stavka,
     insert_cjenik_validacija_rezultat,
     insert_cjenik_verzija,
+    list_cjenik_aktivacije,
     list_cjenik_stavke,
     list_cjenik_validacija_rezultati,
     list_cjenik_verzije,
@@ -329,3 +332,82 @@ def validate_draft(
         "broj_pad": len(neprolaz),
         "greska": None if svi_prolaze else (neprolaz[0]["poruka"] if neprolaz else "Validacija nije pro?la."),
     }
+
+
+def activate_version(data_dir: str | Path, verzija_id: int) -> dict[str, Any]:
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    try:
+        verzija = get_cjenik_verzija(conn, verzija_id)
+        if verzija is None:
+            raise CjenikError(f"Verzija cjenika ne postoji: {verzija_id}")
+        if str(verzija["status"]) != "validirana":
+            raise CjenikError("Aktivirati se moze samo verzija koja je validirana.")
+
+        aktivna_ista_datum = get_aktivna_za_datum(conn, str(verzija["datum_primjene"]))
+        if aktivna_ista_datum is not None:
+            raise CjenikError(
+                "Za isti datum primjene vec postoji aktivna verzija "
+                f"(#{aktivna_ista_datum['id']}). Aktivacija je blokirana."
+            )
+
+        aktivirano_at = datetime.now().isoformat(timespec="seconds")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status, datum_primjene FROM cjenik_verzija WHERE id = ?",
+            (int(verzija_id),),
+        ).fetchone()
+        if row is None:
+            raise CjenikError(f"Verzija cjenika ne postoji: {verzija_id}")
+        if str(row["status"]) != "validirana":
+            raise CjenikError("Aktivirati se moze samo verzija koja je validirana.")
+        existing = conn.execute(
+            "SELECT id FROM cjenik_verzija WHERE status='aktivna' AND datum_primjene = ? LIMIT 1",
+            (str(row["datum_primjene"]),),
+        ).fetchone()
+        if existing is not None:
+            raise CjenikError(
+                "Za isti datum primjene vec postoji aktivna verzija "
+                f"(#{existing['id']}). Aktivacija je blokirana."
+            )
+        conn.execute(
+            "UPDATE cjenik_verzija SET status='aktivna', aktivirano_at=? WHERE id=?",
+            (aktivirano_at, int(verzija_id)),
+        )
+        insert_cjenik_aktivacija(
+            conn,
+            verzija_id=int(verzija_id),
+            aktivirano_at=aktivirano_at,
+            prethodna_verzija_id=None,
+            commit=False,
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return {
+        "verzija_id": int(verzija_id),
+        "status": "aktivna",
+        "aktivirano_at": aktivirano_at,
+    }
+
+
+def odaberi_cjenik_za_datum(data_dir: str | Path, datum_nadmetanja: str) -> dict[str, Any] | None:
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT * FROM cjenik_verzija
+            WHERE status='aktivna' AND datum_primjene <= ?
+            ORDER BY datum_primjene DESC, id DESC
+            LIMIT 1
+            """,
+            (str(datum_nadmetanja),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()

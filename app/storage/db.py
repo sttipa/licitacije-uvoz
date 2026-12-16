@@ -82,7 +82,22 @@ CREATE TABLE IF NOT EXISTS cjenik_verzija (
     izvorni_naziv_datoteke TEXT NOT NULL,
     datoteka_putanja TEXT NOT NULL,
     broj_redaka INTEGER NOT NULL,
-    uvezeno_at TEXT NOT NULL
+    uvezeno_at TEXT NOT NULL,
+    pdf_izvorni_naziv_datoteke TEXT,
+    pdf_sha256 TEXT,
+    pdf_putanja TEXT,
+    pdf_uvezeno_at TEXT,
+    validirano_at TEXT,
+    aktivirano_at TEXT
+);
+"""
+
+CREATE_CJENIK_AKTIVACIJA = """
+CREATE TABLE IF NOT EXISTS cjenik_aktivacija (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    verzija_id INTEGER NOT NULL REFERENCES cjenik_verzija(id) ON DELETE CASCADE,
+    aktivirano_at TEXT NOT NULL,
+    prethodna_verzija_id INTEGER REFERENCES cjenik_verzija(id)
 );
 """
 
@@ -152,12 +167,14 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
 {CREATE_CJENIK_VERZIJA}
 {CREATE_CJENIK_STAVKA}
 {CREATE_CJENIK_VALIDACIJA_REZULTAT}
+{CREATE_CJENIK_AKTIVACIJA}
 CREATE INDEX IF NOT EXISTS idx_nadmetanja_godina ON nadmetanja(godina);
 CREATE INDEX IF NOT EXISTS idx_grupe_prodane_nadmetanje ON grupe_prodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_grupe_neprodane_nadmetanje ON grupe_neprodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_cjenik_verzija_datum ON cjenik_verzija(datum_primjene);
 CREATE INDEX IF NOT EXISTS idx_cjenik_stavka_verzija ON cjenik_stavka(verzija_id);
 CREATE INDEX IF NOT EXISTS idx_cjenik_validacija_verzija ON cjenik_validacija_rezultat(verzija_id);
+CREATE INDEX IF NOT EXISTS idx_cjenik_aktivacija_verzija ON cjenik_aktivacija(verzija_id);
 """
 
 
@@ -225,6 +242,9 @@ def _migrate_cjenik_validacija(conn: sqlite3.Connection) -> None:
     ):
         if name not in cols:
             conn.execute(ddl)
+
+    if "aktivirano_at" not in cols:
+        conn.execute("ALTER TABLE cjenik_verzija ADD COLUMN aktivirano_at TEXT")
 
 
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:

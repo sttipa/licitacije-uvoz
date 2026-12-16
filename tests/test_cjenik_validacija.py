@@ -248,6 +248,118 @@ def test_admin_validate_route_shows_result(tmp_path, monkeypatch):
     assert "0711" in detail.text
     assert "169.28" in detail.text
 
+def test_activate_validirana_blocks_same_date_and_keeps_existing_active(tmp_path, monkeypatch):
+    from app.services.cjenik_service import activate_version
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF))
+
+    prvi = _seed_nacrt(data_dir, REAL_DBF, datum="2026-04-01")
+    validate_draft(data_dir, prvi["verzija_id"], REAL_PDF_TRAVANJ)
+    aktiviran = activate_version(data_dir, prvi["verzija_id"])
+    assert aktiviran["status"] == "aktivna"
+
+    drugi = _seed_nacrt(data_dir, REAL_DBF, datum="2026-04-01")
+    validate_draft(data_dir, drugi["verzija_id"], REAL_PDF_TRAVANJ)
+    with pytest.raises(CjenikError, match="isti datum primjene"):
+        activate_version(data_dir, drugi["verzija_id"])
+
+    conn = _otvori(data_dir)
+    try:
+        prvi_v = get_cjenik_verzija(conn, prvi["verzija_id"])
+        drugi_v = get_cjenik_verzija(conn, drugi["verzija_id"])
+    finally:
+        conn.close()
+    assert prvi_v["status"] == "aktivna"
+    assert drugi_v["status"] == "validirana"
+
+
+def test_cannot_activate_nacrt(tmp_path):
+    from app.services.cjenik_service import activate_version
+    data_dir = tmp_path / "data"
+    nacrt = _seed_nacrt(data_dir, REAL_DBF)
+    with pytest.raises(CjenikError, match="validirana"):
+        activate_version(data_dir, nacrt["verzija_id"])
+
+
+def test_odabir_cjenika_po_datumu_bez_fallbacka(tmp_path, monkeypatch):
+    from app.services.cjenik_service import activate_version, odaberi_cjenik_za_datum
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF))
+
+    stariji = _seed_nacrt(data_dir, REAL_DBF_2025, datum="2025-10-01")
+    validate_draft(data_dir, stariji["verzija_id"], REAL_PDF_LISTOPAD) if False else None
+    # manually validate by monkeypatching rows to self
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF_2025))
+    validate_draft(data_dir, stariji["verzija_id"], REAL_PDF_LISTOPAD)
+    activate_version(data_dir, stariji["verzija_id"])
+
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF))
+    noviji = _seed_nacrt(data_dir, REAL_DBF, datum="2026-04-01")
+    validate_draft(data_dir, noviji["verzija_id"], REAL_PDF_TRAVANJ)
+    activate_version(data_dir, noviji["verzija_id"])
+
+    assert odaberi_cjenik_za_datum(data_dir, "2025-09-30") is None
+    assert odaberi_cjenik_za_datum(data_dir, "2025-10-01")["id"] == stariji["verzija_id"]
+    assert odaberi_cjenik_za_datum(data_dir, "2026-03-31")["id"] == stariji["verzija_id"]
+    assert odaberi_cjenik_za_datum(data_dir, "2026-04-01")["id"] == noviji["verzija_id"]
+
+
+def test_activate_validirana_blocks_same_date_and_keeps_existing_active(tmp_path, monkeypatch):
+    from app.services.cjenik_service import activate_version
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF))
+
+    prvi = _seed_nacrt(data_dir, REAL_DBF, datum="2026-04-01")
+    validate_draft(data_dir, prvi["verzija_id"], REAL_PDF_TRAVANJ)
+    aktiviran = activate_version(data_dir, prvi["verzija_id"])
+    assert aktiviran["status"] == "aktivna"
+
+    drugi = _seed_nacrt(data_dir, REAL_DBF, datum="2026-04-01")
+    validate_draft(data_dir, drugi["verzija_id"], REAL_PDF_TRAVANJ)
+    with pytest.raises(CjenikError, match="isti datum primjene"):
+        activate_version(data_dir, drugi["verzija_id"])
+
+    conn = _otvori(data_dir)
+    try:
+        prvi_v = get_cjenik_verzija(conn, prvi["verzija_id"])
+        drugi_v = get_cjenik_verzija(conn, drugi["verzija_id"])
+    finally:
+        conn.close()
+    assert prvi_v["status"] == "aktivna"
+    assert drugi_v["status"] == "validirana"
+
+
+def test_cannot_activate_nacrt(tmp_path):
+    from app.services.cjenik_service import activate_version
+    data_dir = tmp_path / "data"
+    nacrt = _seed_nacrt(data_dir, REAL_DBF)
+    with pytest.raises(CjenikError, match="validirana"):
+        activate_version(data_dir, nacrt["verzija_id"])
+
+
+def test_odabir_cjenika_po_datumu_bez_fallbacka(tmp_path, monkeypatch):
+    from app.services.cjenik_service import activate_version, odaberi_cjenik_za_datum
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF))
+
+    stariji = _seed_nacrt(data_dir, REAL_DBF_2025, datum="2025-10-01")
+    validate_draft(data_dir, stariji["verzija_id"], REAL_PDF_LISTOPAD) if False else None
+    # manually validate by monkeypatching rows to self
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF_2025))
+    validate_draft(data_dir, stariji["verzija_id"], REAL_PDF_LISTOPAD)
+    activate_version(data_dir, stariji["verzija_id"])
+
+    monkeypatch.setattr("app.adapters.cjenik_pdf.extract_rows", lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF))
+    noviji = _seed_nacrt(data_dir, REAL_DBF, datum="2026-04-01")
+    validate_draft(data_dir, noviji["verzija_id"], REAL_PDF_TRAVANJ)
+    activate_version(data_dir, noviji["verzija_id"])
+
+    assert odaberi_cjenik_za_datum(data_dir, "2025-09-30") is None
+    assert odaberi_cjenik_za_datum(data_dir, "2025-10-01")["id"] == stariji["verzija_id"]
+    assert odaberi_cjenik_za_datum(data_dir, "2026-03-31")["id"] == stariji["verzija_id"]
+    assert odaberi_cjenik_za_datum(data_dir, "2026-04-01")["id"] == noviji["verzija_id"]
+
+
 def test_missing_pdf_sample_is_reported_and_persisted(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     nacrt = _seed_nacrt(data_dir, REAL_DBF)
