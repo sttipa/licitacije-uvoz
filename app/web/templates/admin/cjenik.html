@@ -53,12 +53,24 @@
     {% if datum_upozorenje %}
     <p class="warn" style="margin-top:10px;"><strong>Upozorenje:</strong> {{ datum_upozorenje }}</p>
     {% endif %}
-    {% if error %}
-    <p class="err"><strong>Greška:</strong> {{ error }}</p>
+        {% if error %}
+    <p class="err"><strong>Greska:</strong> {{ error }}</p>
+    {% endif %}
+    {% if validation %}
+    <div class="{% if validation.status == 'validirana' %}ok{% else %}err{% endif %}" style="margin-top:10px;">
+      <strong>Validacija zavrsena.</strong> Verzija #{{ validation.verzija_id }} status={{ validation.status }}.
+      Prolaz: {{ validation.broj_prolaz }}/{{ validation.broj_uzoraka }}.
+      {% if validation.greska %}<div>{{ validation.greska }}</div>{% endif %}
+    </div>
+    <ul class="meta">
+      <li>PDF: {{ validation.pdf_izvorni_naziv_datoteke }}</li>
+      <li>PDF SHA-256: <code>{{ validation.pdf_sha256 }}</code></li>
+      <li>Kopija PDF-a: <code>{{ validation.pdf_putanja }}</code></li>
+    </ul>
     {% endif %}
     {% if result %}
     <div class="ok" style="margin-top:10px;">
-      <strong>Uvoz uspješan.</strong> Verzija #{{ result.verzija_id }} ({{ result.status }}) s
+      <strong>Uvoz uspjesan.</strong> Verzija #{{ result.verzija_id }} ({{ result.status }}) s
       {{ result.broj_redaka }} redaka; izvorna datoteka {{ result.izvorni_naziv_datoteke }}.
     </div>
     <ul class="meta">
@@ -101,7 +113,7 @@
   {% if verzije %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>ID</th><th>Status</th><th>Naziv</th><th>Datum primjene</th><th>Izvor</th><th>Redaka</th><th>Vrijeme uvoza</th><th>Detalj</th></tr></thead>
+    <thead><tr><th>ID</th><th>Status</th><th>Naziv</th><th>Datum primjene</th><th>Izvor</th><th>Redaka</th><th>Vrijeme uvoza</th><th>Validacija</th><th>Detalj</th></tr></thead>
     <tbody>
       {% for v in verzije %}
       <tr>
@@ -112,6 +124,7 @@
         <td>{{ v.izvor }}</td>
         <td class="num">{{ v.broj_redaka }}</td>
         <td>{{ v.uvezeno_at }}</td>
+        <td>{{ v.validirano_at or '' }}</td>
         <td><a href="/admin/cjenik/{{ v.id }}">Otvori</a></td>
       </tr>
       {% endfor %}
@@ -135,7 +148,42 @@
       <li>Vrijeme uvoza: {{ detalj.verzija.uvezeno_at }}</li>
       <li>Broj uvezenih redaka: {{ detalj.verzija.broj_redaka }}</li>
       <li>Kopija datoteke: <code>{{ detalj.verzija.datoteka_putanja }}</code></li>
+      {% if detalj.verzija.pdf_izvorni_naziv_datoteke %}<li>PDF: {{ detalj.verzija.pdf_izvorni_naziv_datoteke }}</li>{% endif %}
+      {% if detalj.verzija.pdf_sha256 %}<li>PDF SHA-256: <code>{{ detalj.verzija.pdf_sha256 }}</code></li>{% endif %}
+      {% if detalj.verzija.validirano_at %}<li>Validirano: {{ detalj.verzija.validirano_at }}</li>{% endif %}
     </ul>
+
+    <h3>Validacija nacrta prema PDF-u</h3>
+    <form method="post" action="/admin/cjenik/{{ detalj.verzija.id }}/validate" class="row">
+      <div>
+        <label for="pdf_path">PDF datoteka (putanja):</label><br>
+        <input id="pdf_path" type="text" name="pdf_path" placeholder="import_file/Cjenik glavnih ?umskih proizvoda_travanj 2026.pdf">
+      </div>
+      <div><button type="submit">Validiraj PDF</button></div>
+    </form>
+
+    {% if detalj.validacija %}
+    <h3>Rezultat validacije (kontrolni uzorci)</h3>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sifra</th><th>Vrsta</th><th>Sortiment</th><th>Razred</th><th class="num">Cijena DBF</th><th class="num">Cijena PDF</th><th>Prolaz</th><th>Poruka</th></tr></thead>
+      <tbody>
+      {% for r in detalj.validacija %}
+        <tr>
+          <td>{{ r.sifra }}</td>
+          <td>{{ r.vrsta or '' }}</td>
+          <td>{{ r.sortiment or '' }}</td>
+          <td>{{ r.razred or '' }}</td>
+          <td class="num">{% if r.cijena_dbf is not none %}{{ "%.2f"|format(r.cijena_dbf) }}{% endif %}</td>
+          <td class="num">{% if r.cijena_pdf is not none %}{{ "%.2f"|format(r.cijena_pdf) }}{% endif %}</td>
+          <td class="{% if r.prolaz %}ok{% else %}err{% endif %}">{{ 'DA' if r.prolaz else 'NE' }}</td>
+          <td>{{ r.poruka or '' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
     <h3>Stavke (prvih {{ detalj.stavke|length }})</h3>
     {% if detalj.stavke %}
     <div class="table-wrap">

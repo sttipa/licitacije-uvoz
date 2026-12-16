@@ -269,7 +269,7 @@ def test_admin_rute_prikazuju_uvoz_upozorenje_i_detail(tmp_path):
         },
     )
     assert odgovor.status_code == 200
-    assert "Uvoz uspješan" in odgovor.text
+    assert "Uvoz uspjesan" in odgovor.text
     assert "691" in odgovor.text
 
     detalj = client.get("/admin/cjenik/1")

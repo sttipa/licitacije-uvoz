@@ -100,6 +100,22 @@ CREATE TABLE IF NOT EXISTS cjenik_stavka (
 );
 """
 
+CREATE_CJENIK_VALIDACIJA_REZULTAT = """
+CREATE TABLE IF NOT EXISTS cjenik_validacija_rezultat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    verzija_id INTEGER NOT NULL REFERENCES cjenik_verzija(id) ON DELETE CASCADE,
+    sifra TEXT NOT NULL,
+    vrsta TEXT,
+    sortiment TEXT,
+    razred TEXT,
+    cijena_dbf REAL,
+    cijena_pdf REAL,
+    prolaz INTEGER NOT NULL,
+    poruka TEXT,
+    provjereno_at TEXT NOT NULL
+);
+"""
+
 SCHEMA_SQL = f"""
 PRAGMA foreign_keys = ON;
 
@@ -135,11 +151,13 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
 {CREATE_GRUPE_NEPRODANE}
 {CREATE_CJENIK_VERZIJA}
 {CREATE_CJENIK_STAVKA}
+{CREATE_CJENIK_VALIDACIJA_REZULTAT}
 CREATE INDEX IF NOT EXISTS idx_nadmetanja_godina ON nadmetanja(godina);
 CREATE INDEX IF NOT EXISTS idx_grupe_prodane_nadmetanje ON grupe_prodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_grupe_neprodane_nadmetanje ON grupe_neprodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_cjenik_verzija_datum ON cjenik_verzija(datum_primjene);
 CREATE INDEX IF NOT EXISTS idx_cjenik_stavka_verzija ON cjenik_stavka(verzija_id);
+CREATE INDEX IF NOT EXISTS idx_cjenik_validacija_verzija ON cjenik_validacija_rezultat(verzija_id);
 """
 
 
@@ -194,6 +212,21 @@ def _migrate_add_odustao(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE grupe_prodane ADD COLUMN odustao INTEGER NOT NULL DEFAULT 0")
 
 
+def _migrate_cjenik_validacija(conn: sqlite3.Connection) -> None:
+    cols = _table_columns(conn, "cjenik_verzija")
+    if not cols:
+        return
+    for name, ddl in (
+        ("pdf_izvorni_naziv_datoteke", "ALTER TABLE cjenik_verzija ADD COLUMN pdf_izvorni_naziv_datoteke TEXT"),
+        ("pdf_sha256", "ALTER TABLE cjenik_verzija ADD COLUMN pdf_sha256 TEXT"),
+        ("pdf_putanja", "ALTER TABLE cjenik_verzija ADD COLUMN pdf_putanja TEXT"),
+        ("pdf_uvezeno_at", "ALTER TABLE cjenik_verzija ADD COLUMN pdf_uvezeno_at TEXT"),
+        ("validirano_at", "ALTER TABLE cjenik_verzija ADD COLUMN validirano_at TEXT"),
+    ):
+        if name not in cols:
+            conn.execute(ddl)
+
+
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:
     db_path = resolve_db_path(data_dir, db_name)
     conn = get_connection(db_path)
@@ -201,6 +234,7 @@ def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) 
         conn.executescript(SCHEMA_SQL)
         _migrate_line_level_unique(conn)
         _migrate_add_odustao(conn)
+        _migrate_cjenik_validacija(conn)
         conn.commit()
     finally:
         conn.close()

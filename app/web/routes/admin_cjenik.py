@@ -13,6 +13,7 @@ from app.services.cjenik_service import (
     get_cjenik_pregled,
     import_draft,
     provjeri_duplicirani_datum,
+    validate_draft,
 )
 
 router = APIRouter()
@@ -36,6 +37,7 @@ def _render(
     request: Request,
     *,
     result: dict | None = None,
+    validation: dict | None = None,
     error: str | None = None,
     datum_primjene: str = "",
     naziv: str = "",
@@ -51,6 +53,7 @@ def _render(
             "verzije": get_cjenik_pregled(data_dir)["verzije"],
             "detalj": None,
             "result": result,
+            "validation": validation,
             "error": error,
             "datum_upozorenje": _datum_upozorenje(data_dir, datum_primjene),
             "datum_primjene": datum_primjene,
@@ -70,7 +73,7 @@ def admin_cjenik_page(request: Request, datum_primjene: str = ""):
 def admin_cjenik_detalj(request: Request, verzija_id: int):
     detalj = get_cjenik_detalj(_data_dir(request), verzija_id)
     if detalj is None:
-        detalj = {"verzija": None, "stavke": []}
+        detalj = {"verzija": None, "stavke": [], "validacija": []}
     return templates.TemplateResponse(
         request,
         "admin/cjenik.html",
@@ -79,7 +82,41 @@ def admin_cjenik_detalj(request: Request, verzija_id: int):
             "verzije": get_cjenik_pregled(_data_dir(request))["verzije"],
             "detalj": detalj,
             "result": None,
+            "validation": None,
             "error": None,
+            "datum_upozorenje": None,
+            "datum_primjene": "",
+            "naziv": "",
+            "izvor": "",
+            "dbf_path": "",
+        },
+    )
+
+
+@router.post("/admin/cjenik/{verzija_id}/validate", response_class=HTMLResponse)
+def admin_cjenik_validate(request: Request, verzija_id: int, pdf_path: str = Form("")):
+    data_dir = _data_dir(request)
+    try:
+        if not pdf_path.strip():
+            raise CjenikError("Nedostaje PDF datoteka za validaciju.")
+        validation = validate_draft(data_dir, verzija_id, pdf_path.strip())
+        error = None
+    except CjenikError as exc:
+        validation = None
+        error = str(exc)
+    detalj = get_cjenik_detalj(data_dir, verzija_id)
+    if detalj is None:
+        detalj = {"verzija": None, "stavke": [], "validacija": []}
+    return templates.TemplateResponse(
+        request,
+        "admin/cjenik.html",
+        {
+            "active_page": "cjenik",
+            "verzije": get_cjenik_pregled(data_dir)["verzije"],
+            "detalj": detalj,
+            "result": None,
+            "validation": validation,
+            "error": error,
             "datum_upozorenje": None,
             "datum_primjene": "",
             "naziv": "",

@@ -397,7 +397,8 @@ def list_cjenik_verzije(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     cur = conn.execute(
         """
         SELECT id, status, naziv, datum_primjene, izvor, sha256, izvorni_naziv_datoteke,
-               datoteka_putanja, broj_redaka, uvezeno_at
+               datoteka_putanja, broj_redaka, uvezeno_at, pdf_izvorni_naziv_datoteke, pdf_sha256,
+               pdf_putanja, pdf_uvezeno_at, validirano_at
         FROM cjenik_verzija
         ORDER BY id DESC
         """
@@ -432,4 +433,92 @@ def list_cjenik_stavke(
         q += " LIMIT ?"
         params.append(int(limit))
     cur = conn.execute(q, params)
+    return [dict(row) for row in cur.fetchall()]
+
+
+def update_cjenik_verzija_status(
+    conn: sqlite3.Connection, verzija_id: int, status: str, *, commit: bool = False
+) -> None:
+    conn.execute(
+        "UPDATE cjenik_verzija SET status = ? WHERE id = ?",
+        (str(status), int(verzija_id)),
+    )
+    if commit:
+        conn.commit()
+
+
+def update_cjenik_verzija_pdf(
+    conn: sqlite3.Connection,
+    verzija_id: int,
+    *,
+    pdf_izvorni_naziv_datoteke: str,
+    pdf_sha256: str,
+    pdf_putanja: str,
+    pdf_uvezeno_at: str,
+    validirano_at: str | None,
+    commit: bool = False,
+) -> None:
+    conn.execute(
+        """
+        UPDATE cjenik_verzija
+        SET pdf_izvorni_naziv_datoteke = ?, pdf_sha256 = ?, pdf_putanja = ?, pdf_uvezeno_at = ?, validirano_at = ?
+        WHERE id = ?
+        """,
+        (
+            str(pdf_izvorni_naziv_datoteke),
+            str(pdf_sha256),
+            str(pdf_putanja),
+            str(pdf_uvezeno_at),
+            validirano_at,
+            int(verzija_id),
+        ),
+    )
+    if commit:
+        conn.commit()
+
+
+def insert_cjenik_validacija_rezultat(
+    conn: sqlite3.Connection, verzija_id: int, record: dict[str, Any], *, commit: bool = False
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO cjenik_validacija_rezultat
+            (verzija_id, sifra, vrsta, sortiment, razred, cijena_dbf, cijena_pdf, prolaz, poruka, provjereno_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            int(verzija_id),
+            str(record["sifra"]),
+            record.get("vrsta"),
+            record.get("sortiment"),
+            record.get("razred"),
+            None if record.get("cijena_dbf") is None else float(record["cijena_dbf"]),
+            None if record.get("cijena_pdf") is None else float(record["cijena_pdf"]),
+            1 if record.get("prolaz") else 0,
+            record.get("poruka"),
+            str(record["provjereno_at"]),
+        ),
+    )
+    if commit:
+        conn.commit()
+
+
+def delete_cjenik_validacija_rezultati(
+    conn: sqlite3.Connection, verzija_id: int, *, commit: bool = False
+) -> None:
+    conn.execute("DELETE FROM cjenik_validacija_rezultat WHERE verzija_id = ?", (int(verzija_id),))
+    if commit:
+        conn.commit()
+
+
+def list_cjenik_validacija_rezultati(conn: sqlite3.Connection, verzija_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT sifra, vrsta, sortiment, razred, cijena_dbf, cijena_pdf, prolaz, poruka, provjereno_at
+        FROM cjenik_validacija_rezultat
+        WHERE verzija_id = ?
+        ORDER BY id
+        """,
+        (int(verzija_id),),
+    )
     return [dict(row) for row in cur.fetchall()]
