@@ -114,9 +114,42 @@ CREATE TABLE IF NOT EXISTS paketi (
     velicina_b INTEGER,
     preuzet_at TEXT,
     napomena TEXT,
+    kolicina_m3 REAL,
     UNIQUE (nadmetanje_id, naziv, izvor)
 );
 """
+
+CREATE_PAKET_GRUPA_VEZA = """
+CREATE TABLE IF NOT EXISTS paket_grupa_veza (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paket_id INTEGER NOT NULL REFERENCES paketi(id) ON DELETE CASCADE,
+    grupa_id INTEGER NOT NULL REFERENCES grupe_prodane(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('predlozeno','potvrdjeno','konflikt','odbijeno','nerijesen')),
+    izvor TEXT NOT NULL,
+    razlog TEXT,
+    potvrdio TEXT,
+    potvrdeno_at TEXT,
+    kreirano_at TEXT NOT NULL,
+    UNIQUE (paket_id, grupa_id)
+);
+"""
+
+CREATE_PAKET_STAVKA = """
+CREATE TABLE IF NOT EXISTS paket_stavka (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paket_id INTEGER NOT NULL REFERENCES paketi(id) ON DELETE CASCADE,
+    rb INTEGER,
+    redni_broj INTEGER NOT NULL,
+    vrsta_drva TEXT,
+    sortiment TEXT,
+    razred TEXT,
+    kolicina_m3 REAL,
+    jedinica TEXT,
+    izvorni_tekst TEXT,
+    napomena TEXT
+);
+"""
+
 
 
 CREATE_IZRACUN_REZULTAT = """
@@ -128,6 +161,10 @@ CREATE TABLE IF NOT EXISTS izracun_rezultat (
     razlog TEXT,
     vrijednost_ps REAL,
     izracunato_at TEXT NOT NULL,
+    rucna_vrijednost_ps REAL,
+    automatska_vrijednost_ps REAL,
+    automatski_status TEXT,
+    automatski_razlog TEXT,
     UNIQUE (grupa_id)
 );
 """
@@ -219,6 +256,8 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
 {CREATE_IZRACUN_REZULTAT}
 {CREATE_IZRACUN_STAVKA}
 {CREATE_PAKETI}
+{CREATE_PAKET_GRUPA_VEZA}
+{CREATE_PAKET_STAVKA}
 CREATE INDEX IF NOT EXISTS idx_nadmetanja_godina ON nadmetanja(godina);
 CREATE INDEX IF NOT EXISTS idx_grupe_prodane_nadmetanje ON grupe_prodane(nadmetanje_id);
 CREATE INDEX IF NOT EXISTS idx_grupe_neprodane_nadmetanje ON grupe_neprodane(nadmetanje_id);
@@ -228,6 +267,12 @@ CREATE INDEX IF NOT EXISTS idx_cjenik_validacija_verzija ON cjenik_validacija_re
 CREATE INDEX IF NOT EXISTS idx_cjenik_aktivacija_verzija ON cjenik_aktivacija(verzija_id);
 CREATE INDEX IF NOT EXISTS idx_izracun_rezultat_grupa ON izracun_rezultat(grupa_id);
 CREATE INDEX IF NOT EXISTS idx_izracun_stavka_rezultat ON izracun_stavka(rezultat_id);
+CREATE INDEX IF NOT EXISTS idx_paketi_nadmetanje ON paketi(nadmetanje_id);
+CREATE INDEX IF NOT EXISTS idx_paket_grupa_veza_paket ON paket_grupa_veza(paket_id);
+CREATE INDEX IF NOT EXISTS idx_paket_grupa_veza_grupa ON paket_grupa_veza(grupa_id);
+CREATE INDEX IF NOT EXISTS idx_paket_stavka_paket ON paket_stavka(paket_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_paket_grupa_veza_potvrdjen_paket ON paket_grupa_veza(paket_id) WHERE status='potvrdjeno';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_paket_grupa_veza_potvrdjen_grupa ON paket_grupa_veza(grupa_id) WHERE status='potvrdjeno';
 """
 
 
@@ -313,6 +358,62 @@ def ensure_nadmetanja_datum_otvaranja_columns(conn: sqlite3.Connection) -> None:
         if col not in existing:
             conn.execute(ddl)
 
+def _migrate_paket_grupa_veza(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS paket_grupa_veza (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            paket_id INTEGER NOT NULL REFERENCES paketi(id) ON DELETE CASCADE,
+            grupa_id INTEGER NOT NULL REFERENCES grupe_prodane(id) ON DELETE CASCADE,
+            status TEXT NOT NULL CHECK (status IN ('predlozeno','potvrdjeno','konflikt','odbijeno','nerijesen')),
+            izvor TEXT NOT NULL,
+            razlog TEXT,
+            potvrdio TEXT,
+            potvrdeno_at TEXT,
+            kreirano_at TEXT NOT NULL,
+            UNIQUE (paket_id, grupa_id)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_paketi_nadmetanje ON paketi(nadmetanje_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_paket_grupa_veza_paket ON paket_grupa_veza(paket_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_paket_grupa_veza_grupa ON paket_grupa_veza(grupa_id)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_paket_grupa_veza_potvrdjen_paket ON paket_grupa_veza(paket_id) WHERE status='potvrdjeno'")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_paket_grupa_veza_potvrdjen_grupa ON paket_grupa_veza(grupa_id) WHERE status='potvrdjeno'")
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(paketi)").fetchall()}
+    if cols and "kolicina_m3" not in cols:
+        conn.execute("ALTER TABLE paketi ADD COLUMN kolicina_m3 REAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS paket_stavka (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            paket_id INTEGER NOT NULL REFERENCES paketi(id) ON DELETE CASCADE,
+            rb INTEGER,
+            redni_broj INTEGER NOT NULL,
+            vrsta_drva TEXT,
+            sortiment TEXT,
+            razred TEXT,
+            kolicina_m3 REAL,
+            jedinica TEXT,
+            izvorni_tekst TEXT,
+            napomena TEXT
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_paket_stavka_paket ON paket_stavka(paket_id)")
+
+
+def _migrate_izracun_diff_columns(conn: sqlite3.Connection) -> None:
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(izracun_rezultat)").fetchall()}
+    for col, ddl in {
+        "rucna_vrijednost_ps": "ALTER TABLE izracun_rezultat ADD COLUMN rucna_vrijednost_ps REAL",
+        "automatska_vrijednost_ps": "ALTER TABLE izracun_rezultat ADD COLUMN automatska_vrijednost_ps REAL",
+        "automatski_status": "ALTER TABLE izracun_rezultat ADD COLUMN automatski_status TEXT",
+        "automatski_razlog": "ALTER TABLE izracun_rezultat ADD COLUMN automatski_razlog TEXT",
+    }.items():
+        if col not in cols:
+            conn.execute(ddl)
+
 
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:
     db_path = resolve_db_path(data_dir, db_name)
@@ -323,6 +424,8 @@ def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) 
         _migrate_add_odustao(conn)
         _migrate_cjenik_validacija(conn)
         ensure_nadmetanja_datum_otvaranja_columns(conn)
+        _migrate_paket_grupa_veza(conn)
+        _migrate_izracun_diff_columns(conn)
         conn.commit()
     finally:
         conn.close()

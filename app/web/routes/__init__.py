@@ -15,9 +15,20 @@ from app.services.local_import_service import (
     save_franko,
     save_odustajanje,
 )
-from app.services.izracun_service import izracunaj_godinu
+from app.services.izracun_service import izracunaj_godinu, izracunaj_grupu_id_iz_paketa
 from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
-from app.services.paket_service import download_paket_url, import_local_paket, get_paketi_for_logs
+from app.services.paket_service import (
+    download_paket_url,
+    import_local_paket,
+    get_paketi_for_logs,
+    predlozi_veze_za_nadmetanje,
+    potvrdi_paket_vezu,
+    razvezi_paket_vezu,
+    get_rekapitulacija_overview,
+    get_veze_overview,
+    rucno_povezi_paket_grupu,
+    ucitaj_rekapitulaciju_za_paket,
+)
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -352,4 +363,107 @@ def paket_url(
         password = ''  # do not retain
     last_import = {'results': [], 'summary': {'uvezeno':0,'preskoceno':0,'greska':0,'nema_ogulin_podataka':0,'za_potvrdu':[]}, 'paket_info': info, 'paket_error': error}
     return _render_uvoz(request, godina=godina, tab=tab, import_result=last_import, portal_check={'items': [], 'errors': []})
+
+
+def _render_paketi_veze(request: Request, nadmetanje_id: int, *, godina: int | None = None, poruka: str | None = None, greska: str | None = None):
+    data_dir = _data_dir(request)
+    overview = get_veze_overview(data_dir, nadmetanje_id)
+    selected_year = godina or datetime.now().year
+    # also suggest? no, explicit action
+    return templates.TemplateResponse(
+        request,
+        "paketi_veze.html",
+        {
+            "selected_year": selected_year,
+            "nadmetanje_id": nadmetanje_id,
+            "overview": overview,
+            "poruka": poruka,
+            "greska": greska,
+        },
+    )
+
+
+@router.get("/nadmetanja/{nadmetanje_id}/paketi", response_class=HTMLResponse)
+def paketi_veze_page(request: Request, nadmetanje_id: int, godina: int | None = None, poruka: str | None = None, greska: str | None = None):
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/predlozi")
+def paketi_predlozi(request: Request, nadmetanje_id: int, godina: int = Form(...)):
+    poruka = greska = None
+    try:
+        res = predlozi_veze_za_nadmetanje(_data_dir(request), nadmetanje_id)
+        poruka = f"Prijedlozi azurirani: {res['kreirano']} veza, konflikata/nerijesenih: {res['konflikti']}, paketa bez kandidata: {res.get('paketi_bez_kandidata',0)}."
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/potvrdi")
+def paketi_potvrdi(request: Request, nadmetanje_id: int, veza_id: int = Form(...), godina: int = Form(...)):
+    poruka = greska = None
+    try:
+        potvrdi_paket_vezu(_data_dir(request), int(veza_id), potvrdio="korisnik")
+        poruka = "Veza potvrdena."
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/razvezi")
+def paketi_razvezi(request: Request, nadmetanje_id: int, veza_id: int = Form(...), godina: int = Form(...)):
+    poruka = greska = None
+    try:
+        razvezi_paket_vezu(_data_dir(request), int(veza_id), razlog="rucno_razvezano")
+        poruka = "Veza razvezana."
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/rucno")
+def paketi_rucno(request: Request, nadmetanje_id: int, paket_id: int = Form(...), grupa_id: int = Form(...), godina: int = Form(...)):
+    poruka = greska = None
+    try:
+        rucno_povezi_paket_grupu(_data_dir(request), int(paket_id), int(grupa_id), potvrdio="korisnik")
+        poruka = "Rucna veza potvrdena."
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/izracunaj")
+def paketi_izracunaj(
+    request: Request,
+    nadmetanje_id: int,
+    grupa_id: int = Form(...),
+    godina: int = Form(...),
+    potvrdi_prepis_rucnog: str | None = Form(None),
+):
+    poruka = greska = None
+    try:
+        res = izracunaj_grupu_id_iz_paketa(
+            _data_dir(request), int(grupa_id), force_rucno=potvrdi_prepis_rucnog == "da"
+        )
+        if res["status"] == "izracunato":
+            poruka = f"Grupa {grupa_id} izracunata: {res['vrijednost_ps']:.2f} EUR."
+        elif res.get("preskoceno_rucno"):
+            greska = f"Grupa {grupa_id}: rucni iznos {res.get('rucna_vrijednost_ps')} EUR nije prepisan. Oznaci potvrdu za prepis."
+        else:
+            greska = f"Grupa {grupa_id}: {res['status']} - {res.get('razlog') or 'nema razloga'}"
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/ucitaj-rekapitulaciju")
+def paketi_ucitaj_rekapitulaciju(request: Request, nadmetanje_id: int, paket_id: int = Form(...), godina: int = Form(...)):
+    poruka = greska = None
+    try:
+        res = ucitaj_rekapitulaciju_za_paket(_data_dir(request), int(paket_id))
+        poruka = f"Rekapitulacija ucitana ({res['broj_stavki']} stavki, {res.get('ukupna_kolicina_m3') or 0:.2f} m3): {Path(res['datoteka']).name}."
+        if res.get('upozorenja'):
+            poruka += " Upozorenja: " + " | ".join(res['upozorenja'])
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
 

@@ -635,14 +635,21 @@ def list_cjenik_aktivacije(conn: sqlite3.Connection, verzija_id: int) -> list[di
 def upsert_izracun_rezultat(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = False) -> int:
     conn.execute(
         """
-        INSERT INTO izracun_rezultat (grupa_id, cjenik_verzija_id, status, razlog, vrijednost_ps, izracunato_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO izracun_rezultat (
+            grupa_id, cjenik_verzija_id, status, razlog, vrijednost_ps, izracunato_at,
+            rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(grupa_id) DO UPDATE SET
             cjenik_verzija_id=excluded.cjenik_verzija_id,
             status=excluded.status,
             razlog=excluded.razlog,
             vrijednost_ps=excluded.vrijednost_ps,
-            izracunato_at=excluded.izracunato_at
+            izracunato_at=excluded.izracunato_at,
+            rucna_vrijednost_ps=excluded.rucna_vrijednost_ps,
+            automatska_vrijednost_ps=excluded.automatska_vrijednost_ps,
+            automatski_status=excluded.automatski_status,
+            automatski_razlog=excluded.automatski_razlog
         """,
         (
             int(record["grupa_id"]),
@@ -651,6 +658,10 @@ def upsert_izracun_rezultat(conn: sqlite3.Connection, record: dict[str, Any], *,
             record.get("razlog"),
             record.get("vrijednost_ps"),
             str(record["izracunato_at"]),
+            record.get("rucna_vrijednost_ps"),
+            record.get("automatska_vrijednost_ps"),
+            record.get("automatski_status"),
+            record.get("automatski_razlog"),
         ),
     )
     row = conn.execute("SELECT id FROM izracun_rezultat WHERE grupa_id = ?", (int(record["grupa_id"]),)).fetchone()
@@ -722,3 +733,165 @@ def list_grupe_za_izracun(conn: sqlite3.Connection, godina: int) -> list[dict[st
         (int(godina),),
     )
     return [dict(r) for r in cur.fetchall()]
+
+
+def list_prodane_grupe_za_nadmetanje(conn: sqlite3.Connection, nadmetanje_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT g.*, n.godina, n.broj_nadmetanja
+        FROM grupe_prodane g
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE g.nadmetanje_id = ? AND COALESCE(g.odustao,0)=0
+        ORDER BY g.rb_grupa, g.sumarija, g.rb_stavke
+        """,
+        (int(nadmetanje_id),),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def get_paket(conn: sqlite3.Connection, paket_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM paketi WHERE id=?", (int(paket_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def upsert_paket_grupa_veza(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = False) -> int:
+    conn.execute(
+        """
+        INSERT INTO paket_grupa_veza (paket_id, grupa_id, status, izvor, razlog, potvrdio, potvrdeno_at, kreirano_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(paket_id, grupa_id) DO UPDATE SET
+            status=excluded.status,
+            izvor=excluded.izvor,
+            razlog=excluded.razlog,
+            potvrdio=excluded.potvrdio,
+            potvrdeno_at=excluded.potvrdeno_at
+        """,
+        (
+            int(record["paket_id"]),
+            int(record["grupa_id"]),
+            str(record["status"]),
+            str(record.get("izvor") or "sustav"),
+            record.get("razlog"),
+            record.get("potvrdio"),
+            record.get("potvrdeno_at"),
+            str(record.get("kreirano_at") or __import__("datetime").datetime.now().isoformat(timespec="seconds")),
+        ),
+    )
+    row = conn.execute(
+        "SELECT id FROM paket_grupa_veza WHERE paket_id=? AND grupa_id=?",
+        (int(record["paket_id"]), int(record["grupa_id"])),
+    ).fetchone()
+    if commit:
+        conn.commit()
+    return int(row["id"])
+
+
+def list_paket_grupa_veze(conn: sqlite3.Connection, nadmetanje_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT v.*, p.naziv AS paket_naziv, p.izvor AS paket_izvor, p.lokalna_putanja AS paket_putanja,
+               g.rb_grupa, g.sumarija, g.vrsta_drva, g.kolicina_m3, g.kupac_naziv
+        FROM paket_grupa_veza v
+        JOIN paketi p ON p.id = v.paket_id
+        JOIN grupe_prodane g ON g.id = v.grupa_id
+        WHERE p.nadmetanje_id = ?
+        ORDER BY v.status DESC, p.naziv, g.rb_grupa, v.id DESC
+        """,
+        (int(nadmetanje_id),),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def get_potvrdena_veza_za_paket(conn: sqlite3.Connection, paket_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM paket_grupa_veza WHERE paket_id=? AND status='potvrdjeno'", (int(paket_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def get_potvrdena_veza_za_grupu(conn: sqlite3.Connection, grupa_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM paket_grupa_veza WHERE grupa_id=? AND status='potvrdjeno'", (int(grupa_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def list_potvrdene_veze_za_nadmetanje(conn: sqlite3.Connection, nadmetanje_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT v.*, p.naziv AS paket_naziv, p.izvor AS paket_izvor
+        FROM paket_grupa_veza v
+        JOIN paketi p ON p.id = v.paket_id
+        WHERE p.nadmetanje_id = ? AND v.status='potvrdjeno'
+        ORDER BY v.id
+        """,
+        (int(nadmetanje_id),),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def delete_paket_grupa_veza(conn: sqlite3.Connection, veza_id: int, *, commit: bool = False) -> None:
+    conn.execute("DELETE FROM paket_grupa_veza WHERE id=?", (int(veza_id),))
+    if commit:
+        conn.commit()
+
+
+def update_paket_grupa_veza_status(
+    conn: sqlite3.Connection,
+    veza_id: int,
+    *,
+    status: str,
+    razlog: str | None = None,
+    potvrdio: str | None = None,
+    potvrdeno_at: str | None = None,
+    commit: bool = False,
+) -> None:
+    conn.execute(
+        """
+        UPDATE paket_grupa_veza
+        SET status=?, razlog=COALESCE(?, razlog), potvrdio=COALESCE(?, potvrdio), potvrdeno_at=?
+        WHERE id=?
+        """,
+        (str(status), razlog, potvrdio, potvrdeno_at, int(veza_id)),
+    )
+    if commit:
+        conn.commit()
+
+
+def replace_paket_stavke(conn: sqlite3.Connection, paket_id: int, rows: list[dict[str, Any]], *, commit: bool = False) -> None:
+    conn.execute("DELETE FROM paket_stavka WHERE paket_id=?", (int(paket_id),))
+    for r in rows:
+        conn.execute(
+            """
+            INSERT INTO paket_stavka
+                (paket_id, rb, redni_broj, vrsta_drva, sortiment, razred, kolicina_m3, jedinica, izvorni_tekst, napomena)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(paket_id),
+                r.get("rb"),
+                int(r.get("redni_broj") or 0),
+                r.get("vrsta_drva"),
+                r.get("sortiment"),
+                r.get("razred"),
+                r.get("kolicina_m3"),
+                r.get("jedinica"),
+                r.get("izvorni_tekst"),
+                r.get("napomena"),
+            ),
+        )
+    if commit:
+        conn.commit()
+
+
+def list_paket_stavke(conn: sqlite3.Connection, paket_id: int) -> list[dict[str, Any]]:
+    cur = conn.execute(
+        """
+        SELECT rb, redni_broj, vrsta_drva, sortiment, razred, kolicina_m3, jedinica, izvorni_tekst, napomena
+        FROM paket_stavka WHERE paket_id=? ORDER BY redni_broj, id
+        """,
+        (int(paket_id),),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def delete_paket_stavke(conn: sqlite3.Connection, paket_id: int, *, commit: bool = False) -> None:
+    conn.execute("DELETE FROM paket_stavka WHERE paket_id=?", (int(paket_id),))
+    if commit:
+        conn.commit()

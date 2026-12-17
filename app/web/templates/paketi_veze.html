@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paket - Grupa veze</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; color: #1f2937; }
+    .muted { color:#6b7280; }
+    .ok { color:#166534; }
+    .err { color:#b91c1c; }
+    .warn { color:#92400e; }
+    table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+    th, td { border: 1px solid #d1d5db; padding: 6px 8px; vertical-align: top; font-size: 14px; }
+    th { background:#f8fafc; text-align:left; }
+    .card { border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin:12px 0; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
+    button { padding:6px 10px; }
+    select,input { padding:5px; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; background:#eef2ff; font-size:12px; }
+  </style>
+</head>
+<body>
+  <p><a href="/?godina={{ selected_year }}">&larr; Natrag na uvoz</a></p>
+  <h1>Povezivanje paketa i grupa</h1>
+  <p class="muted">Nadmetanje ID: {{ nadmetanje_id }}. Prijedlog je pomo?; izra?un se pokre?e tek nakon potvr?ene veze.</p>
+
+  {% if poruka %}<p class="ok"><strong>{{ poruka }}</strong></p>{% endif %}
+  {% if greska %}<p class="err"><strong>Gre?ka:</strong> {{ greska }}</p>{% endif %}
+
+  <div class="card">
+    <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/predlozi" class="row">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <button type="submit">Predlo?i veze (heuristika)</button>
+      <span class="muted">Koristi koli?inu (ako postoji), naziv paketa, ?umariju/RB. Ne potvr?uje automatski.</span>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Ru?ni odabir</h2>
+    <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/rucno" class="row">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <label>Paket<br>
+        <select name="paket_id" required>
+          <option value="">-- odaberi paket --</option>
+          {% for p in overview.nepovezani_paketi %}
+            <option value="{{ p.id }}">#{{ p.id }} {{ p.naziv }} ({{ p.izvor }}, {{ p.status }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Grupa<br>
+        <select name="grupa_id" required>
+          <option value="">-- odaberi grupu --</option>
+          {% for g in overview.nepovezane_grupe %}
+            <option value="{{ g.id }}">RB {{ g.rb_grupa }} / {{ g.sumarija }} / {{ g.vrsta_drva or '' }} / {{ '%.2f'|format(g.kolicina_m3) if g.kolicina_m3 is not none else '' }} m3</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Potvrdi ru?nu vezu</button>
+    </form>
+    <p class="muted">Ako je paket ili grupa ve? potvr?eno povezani, sustav blokira i tra?i razvezivanje.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Prijedlozi i veze</h2>
+    {% if overview.veze %}
+    <table>
+      <thead>
+        <tr><th>Status</th><th>Paket</th><th>Grupa</th><th>Izvor</th><th>Razlog / trag</th><th>Potvrda</th><th>Akcija</th></tr>
+      </thead>
+      <tbody>
+        {% for v in overview.veze %}
+        <tr>
+          <td>
+            <span class="pill">{{ v.status }}</span>
+          </td>
+          <td>#{{ v.paket_id }} {{ v.paket_naziv }}<div class="muted">{{ v.paket_izvor }}</div></td>
+          <td>RB {{ v.rb_grupa }} / {{ v.sumarija }}<div class="muted">{{ v.vrsta_drva or '' }} {{ '%.2f'|format(v.kolicina_m3) if v.kolicina_m3 is not none else '' }} m3</div></td>
+          <td>{{ v.izvor }}</td>
+          <td>{{ v.razlog or '' }}{% if v.potvrdio %}<div class="muted">potvrdio: {{ v.potvrdio }} {{ v.potvrdeno_at or '' }}</div>{% endif %}</td>
+          <td>{% if v.status == 'potvrdjeno' %}<span class="ok">potvr?eno</span>{% else %}<span class="warn">nije potvr?eno</span>{% endif %}</td>
+          <td>
+            {% if v.status != 'potvrdjeno' and v.status != 'odbijeno' %}
+            <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/potvrdi" style="display:inline;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="veza_id" value="{{ v.id }}">
+              <button type="submit">Potvrdi</button>
+            </form>
+            {% endif %}
+            {% if v.status == 'potvrdjeno' %}
+            <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/razvezi" style="display:inline;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="veza_id" value="{{ v.id }}">
+              <button type="submit">Razve?i</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">Nema prijedloga/veza. Uvezite paket pa kliknite ?Predlo?i veze?.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Potvr?ene grupe i izra?un</h2>
+    {% if overview.potvrdene_grupe %}
+    <table>
+      <thead><tr><th>Grupa</th><th>Vrijednost</th><th>Status</th><th>Razlog</th><th>Akcija</th></tr></thead>
+      <tbody>
+        {% for g in overview.potvrdene_grupe %}
+        {% set iz = overview.izracuni.get(g.id) %}
+        {% set automatski_prikaz = (iz.vrijednost_ps if iz and iz.status != 'rucno' else (iz.automatska_vrijednost_ps if iz else none)) %}
+        <tr>
+          <td>#{{ g.id }} / RB {{ g.rb_grupa }} / {{ g.sumarija }}</td>
+          <td>{{ '%.2f'|format(automatski_prikaz) if automatski_prikaz is not none else '-' }}</td>
+          <td>{{ iz.status if iz else 'nije pokrenuto' }}</td>
+          <td>{{ iz.razlog if iz and iz.razlog else '' }}</td>
+          <td>
+            <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/izracunaj" style="display:inline;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="grupa_id" value="{{ g.id }}">
+              {% if iz and iz.status == 'rucno' %}
+              <button type="submit" name="potvrdi_prepis_rucnog" value="da" title="Potvrda prepisa rucnog iznosa">Potvrdi prepis i izracunaj</button>
+              {% else %}
+              <button type="submit">Izra?unaj iz paketa</button>
+              {% endif %}
+            </form>
+            {% if iz and iz.status == 'rucno' %}
+              <div class="muted">
+                rucno: {{ '%.2f'|format(iz.rucna_vrijednost_ps) if iz.rucna_vrijednost_ps is not none else '-' }}
+                / auto: {{ '%.2f'|format(iz.automatska_vrijednost_ps) if iz.automatska_vrijednost_ps is not none else (iz.automatski_status or '-') }}
+              </div>
+              {% if iz.automatski_razlog %}<div class="muted">{{ iz.automatski_razlog }}</div>{% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">Nema potvr?enih grupa. Potvrdite vezu prije izra?una.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Paketi</h2>
+    {% if overview.paketi %}
+    <table>
+      <thead><tr><th>ID</th><th>Naziv</th><th>Izvor</th><th>Status</th><th>Stavki</th><th>Koli?ina m3</th><th>Potvr?ena grupa</th><th>Rekapitulacija</th><th>Putanja</th></tr></thead>
+      <tbody>
+        {% for p in overview.paketi %}
+        <tr>
+          <td>{{ p.id }}</td>
+          <td>{{ p.naziv }}</td>
+          <td>{{ p.izvor }}</td>
+          <td>{{ p.status }}</td>
+          <td>{{ p.broj_stavki or 0 }}</td>
+          <td>{{ '%.2f'|format(p.kolicina_m3) if p.kolicina_m3 is not none else '' }}</td>
+          <td>{{ p.grupa_id or '' }}</td>
+          <td>
+            <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/ucitaj-rekapitulaciju" style="display:inline;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="paket_id" value="{{ p.id }}">
+              <button type="submit">U?itaj rekapitulaciju</button>
+            </form>
+          </td>
+          <td class="muted">{{ p.lokalna_putanja or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">Nema paketa za ovo nadmetanje.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Grupe bez potvr?enog paketa</h2>
+    {% if overview.nepovezane_grupe %}
+      <p class="warn">Nepovezane grupe ({{ overview.nepovezane_grupe|length }}): izra?un ?e ih ozna?iti kao <code>nema_paketa</code> dok veza nije potvr?ena.</p>
+      <ul>
+        {% for g in overview.nepovezane_grupe %}
+          <li>RB {{ g.rb_grupa }} / {{ g.sumarija }} / {{ g.vrsta_drva or '' }} / {{ '%.2f'|format(g.kolicina_m3) if g.kolicina_m3 is not none else '' }} m3</li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="ok">Sve prodane grupe imaju potvr?eni paket.</p>
+    {% endif %}
+  </div>
+</body>
+</html>

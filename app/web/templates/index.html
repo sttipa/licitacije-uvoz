@@ -210,6 +210,7 @@
             <input type="hidden" name="tab" value="{{ tab }}">
             <button type="submit">Dohvati datum</button>
           </form>
+          <div style="margin-top:6px;"><a href="/nadmetanja/{{ row.id }}/paketi?godina={{ selected_year }}">Pove?i pakete/grupe</a></div>
           <details style="margin-top:6px;">
             <summary>Paket</summary>
             <form method="post" action="/nadmetanja/{{ row.id }}/paket-lokalno" style="margin-top:4px;">
