@@ -2,9 +2,9 @@
 title: 'Story 1.2: Validacija nacrta prema PDF kontrolnim uzorcima'
 type: 'feature'
 created: '2026-12-15'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: []
 baseline_commit: '67784c783cf02983424a333fb2b30a63a399fbe8'
 story_key: '1-2-validacija-nacrta-prema-pdf-kontrolnim-uzorcima'
@@ -71,24 +71,47 @@ story_key: '1-2-validacija-nacrta-prema-pdf-kontrolnim-uzorcima'
 
 ## Implementation Notes
 
-- Verifikacija (2026-12-15): `python -m pytest tests/test_cjenik_validacija.py -q` => 7 passed; `python -m pytest -q --ignore=_bmad` => 55 passed (229.59s). Puni diff ukljucuje i untracked `app/adapters/cjenik_pdf.py`, `tests/test_cjenik_validacija.py`, ovaj spec.
-- AC/I-O pokrivenost: HAPPY_VALID/MISMATCH/WRONG_DBF/OCR_PAGE/BAD_PDF i "aktivna nepromijenjena" pokriveni testovima u `tests/test_cjenik_validacija.py`; servis sprema rezultate po uzorku, postavlja `validirana` samo kad svi prolaze, inace `nacrt`, i ne dira aktivnu verziju.
-- PDF adapter: tekst (`pdfplumber`/`pypdf`) pa OCR fallback (`RapidOCR`/`onnxruntime`) za slikovne stranice; greske PDF/OCR se mapiraju u jasni `CjenikError`.
-- Napomena/rizik za review: OCR ID tokeni na skenovima nisu pouzdani; servis radi deterministicki fallback po exact vrsta/sortiment/razred/cijena redu kad ID nije procitan (bez fuzzy mapiranja), ali treba potvrditi da je ovo prihvatljivo prema intentu. Pravi OCR prolaz na slikovnim PDF-ovima nije e2e automatiziran (test monkeypatcha OCR). Postoje sitni mojibake stringovi u `app/services/cjenik_service.py` (encoding artefakti).
+- Verifikacija (2026-12-15, review loop 1): `python -m pytest tests/test_cjenik_validacija.py -q` => prolaz; puni diff je sužen na Story 1.2 jer je `baseline_commit` zastario.
+- AC/I-O pokrivenost: HAPPY_VALID/MISMATCH/WRONG_DBF/OCR_PAGE/BAD_PDF i "aktivna nepromijenjena" pokriveni testovima u `tests/test_cjenik_validacija.py`; servis sprema rezultate po uzorku, postavlja `validirana` samo kad svi prolaze, inače `nacrt`, i ne dira aktivnu verziju.
+- PDF adapter: tekst (`pdfplumber`/`pypdf`) pa OCR (`RapidOCR`/`onnxruntime`) za slikovne stranice; greške PDF/OCR mapiraju se u jasan `CjenikError` i spremaju kao pad po svakom uzorku.
+- Odluka iz reviewa: bez fallbacka po atributima — ako ID uzorka nije pročitan, uzorak pada; PDF izvor mora biti unutar `import_file` ili `data_dir`; kopija PDF-a koristi prefiks `validacija_` kod kolizije imena s DBF-om; status se ponovno provjerava unutar transakcije.
 
 ## Spec Change Log
 
+- 2026-12-17 (review loop 1): uklonjen fallback po vrsta/sortiment/razred/cijena kad PDF ne vrati ID; dodano ograničenje izvora PDF-a na `import_file`/`data_dir`, sigurna kopija kod kolizije imena, ponovna provjera statusa u transakciji i trajni zapis pada pri PDF/OCR greški. Izbaceni su mrtvi parser helperi i mojibake u porukama. KEEP: tekst-prvo pa OCR, rezultati po uzorku s očekivano/stvarno, `validirana` samo kad svi prolaze, aktivna verzija nepromijenjena, PDF SHA-256 i metapodaci.
+
 ## Review Triage Log
+
+- B1 — `false` — nije defekt Story 1.2: `git log 93254e3..HEAD` pokazuje da aktivaciju, pakete i portal donose kasniji commitovi; zastarjeli `baseline_commit` je uzrok preširokog diffa, ne kod.
+- B2 — `medium` — `validate_draft` provjerava status na `app/services/cjenik_service.py:192`, ali `BEGIN IMMEDIATE` tek na `:288` bez ponovne provjere; `activate_version` na `:357-364` pokazuje ispravan obrazac.
+- B3 — `high` — `copy_artifact` na `app/services/cjenik_service.py:289` piše sanitizirani basename prije kontrole kolizije na `:290`, pa PDF istog imena može prepisati DBF artefakt.
+- B4 — `medium` — `app/services/cjenik_service.py:204-231` za missing ID kreira `PdfSample` s traženom šifrom po atributima; `tests/test_cjenik_validacija.py:389-405` potvrđuje prolaz bez dokazanog ID-a, iako Design Notes kažu "Usporedba je po ID-u".
+- B5 — `medium` — `[210-231]` uzima prvi red s istom vrstom/sortimentom/razredom/cijenom i `break`; ambivalentni redovi ne bilježe konflikt.
+- B6 — `low` — `app/adapters/cjenik_pdf.py:243-251` i `app/services/cjenik_service.py:199-208` ponavljaju tekst/OCR cijelog PDF-a umjesto samo preostalih uzoraka; kašnjenje je razvojno/performansno.
+- B7 — `low` — `app/adapters/cjenik_pdf.py:181` računa neiskorišteni `missing_text`, a `_parse_line`/`_parse_samples_from_text` na `:134-173` više ne koristi `extract_rows`; mrtvi kod otežava održavanje parsera.
+- B8 — `medium` — greška PDF/OCR na `app/services/cjenik_service.py:198-210` izbacuje iznimku prije upisa rezultata, pa nema spremljenog pada ni jasne poruke u revizijskom tragu.
+- B9 — `medium` — korisničke poruke na `app/services/cjenik_service.py:249,258,262,266,334` sadrže mojibake `?` umjesto hrvatskih slova, što krši AC "jasna greška".
+- B10 — `medium` — `app/web/routes/admin_cjenik.py:101-106` prosljeđuje proizvoljni `pdf_path`, a servis na `app/services/cjenik_service.py:181-183` provjerava samo `is_file()`; spec ne određuje dopušteni izvor PDF-a.
+- B11 — `false` — `app/web/templates/admin/cjenik.html:69-71,160-164` prikazuje naziv, SHA-256, putanju i vrijeme validacije; tvrdnja da se metapodaci ne prikazuju ne stoji.
+- B12 — `low` — `tests/test_cjenik_validacija.py:251,276,284` i `:307,332,340` dupliciraju tri testa; duplikate je donio commit `2cfda27`, ne Story 1.2.
+- E1 — `high` — isto ponašanje kao B3: `app/services/cjenik_service.py:289` kopira PDF prije nego što `:290-298` pokuša izbjeći koliziju imena s DBF-om.
+- E2 — `false` — u grani `Path(pdf_path).resolve() == target.resolve()` na `app/services/cjenik_service.py:293` ne dolazi do prepisivanja DBF-a; izvor je već ciljna datoteka.
+- E3 — `false` — `app/services/cjenik_service.py:269-271` uspoređuje DBF cijenu sa skupom svih pročitanih cijena (`pdf.cijene`), ne s jednom "zadnjom" cijenom.
+- E4 — `medium` — isto ponašanje kao B5: prvi podudarni red u `app/services/cjenik_service.py:219-231` može validirati više različitih uzoraka bez otkrivanja ambigviteta.
+- E5 — `low` — isto ponašanje kao B6: `extract_control_samples` na `app/adapters/cjenik_pdf.py:243-251` OCR-a cijeli PDF, a `validate_draft` zatim ponovno zove `extract_rows(use_ocr=True)`.
+- V1 — `high` — potvrđeno reproducijom: `copy_artifact` na `app/adapters/cjenik_dbf.py:131-148` mijenja sadržaj odredišta istog imena, pa validacija PDF-om imena `cjenik.DBF` uništava DBF artefakt prije kontrole kolizije u `app/services/cjenik_service.py:289-298`.
+- Rezolucija čovjeka (2026-12-17): ukloniti fallback po atributima, ograničiti putanju PDF-a, popraviti i Story 1.2. B4/E4/B8/B10/B2/B3/E1/V1/B7/B9 idu u patch; B6/E5 i B12 idu u `deferred-work.md`; B1/E2/E3/B11 ostaju odbijene.
 
 ## Design Notes
 
-Kontrolni uzorci su ID-evi: `0711,0714,0716-0724,0735,0532-0540,0556` (bukva trupci/ogrjevno, jela trupci/ogrjevno; uključuju razrede A/B/C). PDF-ovi imaju tekst prve stranice, ali cjenovne tablice su slikovne stranice; adapter pokušava `extract_text()`, zatim izvuče sliku stranice (`pypdf`) i OCR-a (`RapidOCR`). Usporedba je po ID-u: DBF (vrsta/sortiment/razred/cijena) mora odgovarati vrijednosti pročitanoj iz PDF-a; za buduća izdanja ista lista se uspoređuje protiv novog PDF-a.
+Kontrolni uzorci su ID-evi: `0711,0714,0716-0724,0735,0532-0540,0556` (bukva trupci/ogrjevno, jela trupci/ogrjevno; uključuju razrede A/B/C). PDF-ovi imaju tekst prve stranice, ali cjenovne tablice su slikovne stranice; adapter pokušava `extract_text()`, zatim izvuče sliku stranice (`pypdf`) i OCR-a (`RapidOCR`). Usporedba je po ID-u: DBF (vrsta/sortiment/razred/cijena) mora odgovarati vrijednosti pročitanoj iz PDF-a; bez pročitanog ID-a uzorak pada i ne nadomješta se podudarnošću atributa. Za buduća izdanja ista lista se uspoređuje protiv novog PDF-a.
 
 ## Verification
 
 **Commands:**
-- `python -m pytest tests/test_cjenik_validacija.py -q` -- očekivano: prolaz
-- `python -m pytest -q --ignore=_bmad` -- očekivano: cijeli skup prolazi
+- `python -m pytest tests/test_cjenik_validacija.py -q` -- 16 passed (4.33s)
+- `python -m pytest -q --ignore=_bmad` -- 80 passed (237.34s)
+- `python -m py_compile app/services/cjenik_service.py app/adapters/cjenik_pdf.py tests/test_cjenik_validacija.py` -- COMPILE_OK
 
 **Manual checks (if no CLI):**
 - Validirati travanj 2026 nacrt + travanj PDF (prolaz) i krivi listopad DBF + listopad PDF (pad).

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -173,18 +174,38 @@ def _norm_cijena(value: Any) -> str:
     return f"{float(value):.2f}"
 
 
+def _provjeri_pdf_izvor(pdf_source: str | Path, data_dir: str | Path) -> Path:
+    path = Path(pdf_source).resolve()
+    roots = (
+        Path(data_dir).resolve(),
+        Path(__file__).resolve().parents[2] / "import_file",
+    )
+    for root in roots:
+        try:
+            path.relative_to(root.resolve())
+            return path
+        except ValueError:
+            continue
+    raise CjenikError("PDF mora biti iz mape import_file ili direktorija podataka.")
+
+
 def validate_draft(
     data_dir: str | Path,
     verzija_id: int,
     pdf_source: str | Path,
 ) -> dict[str, Any]:
-    pdf_path = Path(pdf_source)
+    pdf_path = _provjeri_pdf_izvor(pdf_source, data_dir)
     if not pdf_path.is_file():
         raise CjenikError(f"PDF datoteka ne postoji: {pdf_path}")
 
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     kopija: Path | None = None
+    provjereno_at = datetime.now().isoformat(timespec="seconds")
+    rezultati: list[dict[str, Any]] = []
+    novi_status = "nacrt"
+    svi_prolaze = False
+    pdf_sha: str | None = None
     try:
         verzija = get_cjenik_verzija(conn, verzija_id)
         if verzija is None:
@@ -198,40 +219,30 @@ def validate_draft(
         try:
             pdf_samples = extract_control_samples(pdf_path, list(KONTROLNI_UZORCI))
         except PdfCjenikError as exc:
-            raise CjenikError(str(exc)) from exc
+            poruka = f"PDF/OCR čitanje nije uspjelo: {exc}"
+            rezultati = []
+            for sifra in KONTROLNI_UZORCI:
+                dbf = stavke_po_sifri.get(sifra)
+                rezultati.append({
+                    "sifra": sifra,
+                    "vrsta": dbf.get("vrsta") if dbf else None,
+                    "sortiment": dbf.get("sortiment") if dbf else None,
+                    "razred": dbf.get("razred") if dbf else None,
+                    "cijena_dbf": float(dbf["cijena"]) if dbf else None,
+                    "cijena_pdf": None,
+                    "prolaz": False,
+                    "poruka": poruka,
+                    "provjereno_at": provjereno_at,
+                })
+            conn.execute("BEGIN IMMEDIATE")
+            delete_cjenik_validacija_rezultati(conn, verzija_id, commit=False)
+            for r in rezultati:
+                insert_cjenik_validacija_rezultat(conn, verzija_id, r, commit=False)
+            update_cjenik_verzija_status(conn, verzija_id, "nacrt", commit=False)
+            conn.commit()
+            raise CjenikError(poruka) from exc
         pdf_po_sifri = {s.sifra: s for s in pdf_samples}
 
-        missing_ids = [s for s in KONTROLNI_UZORCI if s not in pdf_po_sifri]
-        if missing_ids:
-            try:
-                from app.adapters.cjenik_pdf import extract_rows
-                rows = extract_rows(pdf_path, use_ocr=True)
-            except PdfCjenikError as exc:
-                raise CjenikError(str(exc)) from exc
-            for sifra in missing_ids:
-                dbf = stavke_po_sifri.get(sifra)
-                if not dbf:
-                    continue
-                dbf_v = str(dbf.get("vrsta") or "").strip()
-                dbf_s = str(dbf.get("sortiment") or "").strip()
-                dbf_r = str(dbf.get("razred") or "").strip().upper()
-                dbf_c = _norm_cijena(dbf["cijena"])
-                for row in rows:
-                    row_prices = {_norm_cijena(x) for x in (row.cijene or (row.cijena,))}
-                    if (
-                        str(row.vrsta or "").strip() == dbf_v
-                        and str(row.sortiment or "").strip() == dbf_s
-                        and str(row.razred or "").strip().upper() == dbf_r
-                        and dbf_c in row_prices
-                    ):
-                        pdf_po_sifri[sifra] = type(row)(
-                            sifra=sifra, vrsta=row.vrsta, sortiment=row.sortiment, razred=row.razred,
-                            cijena=row.cijena, izvor=row.izvor, cijene=row.cijene,
-                        )
-                        break
-
-        provjereno_at = datetime.now().isoformat(timespec="seconds")
-        rezultati: list[dict[str, Any]] = []
         for sifra in KONTROLNI_UZORCI:
             dbf = stavke_po_sifri.get(sifra)
             pdf = pdf_po_sifri.get(sifra)
@@ -246,7 +257,7 @@ def validate_draft(
                 rezultati.append({
                     "sifra": sifra, "vrsta": dbf.get("vrsta"), "sortiment": dbf.get("sortiment"), "razred": dbf.get("razred"),
                     "cijena_dbf": float(dbf["cijena"]), "cijena_pdf": None,
-                    "prolaz": False, "poruka": "Uzorak nije prona?en u PDF-u.", "provjereno_at": provjereno_at,
+                    "prolaz": False, "poruka": "Uzorak nije pronađen u PDF-u.", "provjereno_at": provjereno_at,
                 })
                 continue
 
@@ -255,15 +266,15 @@ def validate_draft(
             pdf_sortiment = str(pdf.sortiment or "").strip() if pdf.sortiment is not None else None
             pdf_razred = str(pdf.razred or "").strip().upper() if pdf.razred is not None else None
             if pdf_vrsta is None:
-                razlike.append("vrsta PDF nije procitana")
+                razlike.append("vrsta PDF nije pročitana")
             elif str(dbf.get("vrsta") or "").strip() != pdf_vrsta:
                 razlike.append(f"vrsta DBF={dbf.get('vrsta')!r} PDF={pdf.vrsta!r}")
             if pdf_sortiment is None:
-                razlike.append("sortiment PDF nije procitan")
+                razlike.append("sortiment PDF nije pročitan")
             elif str(dbf.get("sortiment") or "").strip() != pdf_sortiment:
                 razlike.append(f"sortiment DBF={dbf.get('sortiment')!r} PDF={pdf.sortiment!r}")
             if pdf_razred is None:
-                razlike.append("razred PDF nije procitan")
+                razlike.append("razred PDF nije pročitan")
             elif str(dbf.get("razred") or "").strip().upper() != pdf_razred:
                 razlike.append(f"razred DBF={dbf.get('razred')!r} PDF={pdf.razred!r}")
             pdf_prices = {_norm_cijena(x) for x in (pdf.cijene or (pdf.cijena,))}
@@ -286,16 +297,28 @@ def validate_draft(
         novi_status = "validirana" if svi_prolaze else "nacrt"
 
         conn.execute("BEGIN IMMEDIATE")
-        kopija = copy_artifact(pdf_path, data_dir, verzija_id)
-        if kopija.name == Path(verzija.get("datoteka_putanja") or "").name:
-            # avoid collision with DBF copy name
-            target = kopija.parent / f"validacija_{pdf_path.name}"
-            if Path(pdf_path).resolve() != target.resolve():
-                import shutil
-                tmp = target.parent / f".{target.name}.tmp"
+        row = conn.execute(
+            "SELECT status FROM cjenik_verzija WHERE id = ?",
+            (int(verzija_id),),
+        ).fetchone()
+        if row is None or str(row["status"]) != "nacrt":
+            raise CjenikError("Verzija cjenika više nije nacrt; validacija je prekinuta.")
+
+        dbf_ime = Path(str(verzija.get("datoteka_putanja") or "")).name
+        ime_pdfa = pdf_path.name
+        if ime_pdfa == dbf_ime:
+            ime_pdfa = f"validacija_{ime_pdfa}"
+        dest_dir = Path(data_dir) / "cjenici" / str(int(verzija_id))
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        kopija = dest_dir / ime_pdfa
+        if pdf_path.resolve() != kopija.resolve():
+            tmp = dest_dir / f".{kopija.name}.tmp"
+            try:
                 shutil.copy2(pdf_path, tmp)
-                tmp.replace(target)
-                kopija = target
+                tmp.replace(kopija)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
         pdf_sha = _sha256(pdf_path)
         delete_cjenik_validacija_rezultati(conn, verzija_id, commit=False)
         for r in rezultati:
@@ -314,7 +337,7 @@ def validate_draft(
         conn.commit()
     except Exception:
         conn.rollback()
-        if kopija is not None and Path(kopija).resolve() != Path(pdf_source).resolve():
+        if kopija is not None and kopija.resolve() != pdf_path.resolve():
             remove_artifact(kopija)
         raise
     finally:
@@ -331,7 +354,7 @@ def validate_draft(
         "broj_uzoraka": len(rezultati),
         "broj_prolaz": len(rezultati) - len(neprolaz),
         "broj_pad": len(neprolaz),
-        "greska": None if svi_prolaze else (neprolaz[0]["poruka"] if neprolaz else "Validacija nije pro?la."),
+        "greska": None if svi_prolaze else (neprolaz[0]["poruka"] if neprolaz else "Validacija nije prošla."),
     }
 
 

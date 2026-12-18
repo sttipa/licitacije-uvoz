@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.adapters.cjenik_dbf import read_dbf
 from app.services.cjenik_service import CjenikError, import_draft, validate_draft
 from app.storage.db import get_connection, init_db
-from app.storage.repo import get_cjenik_verzija, insert_cjenik_stavka, insert_cjenik_verzija, list_cjenik_validacija_rezultati
+from app.storage.repo import get_cjenik_verzija, insert_cjenik_stavka, insert_cjenik_verzija, list_cjenik_validacija_rezultati, update_cjenik_verzija_status
 
 IMPORT = Path(__file__).resolve().parents[1] / "import_file"
 REAL_DBF = IMPORT / "cjenikSD.DBF"
@@ -181,15 +181,16 @@ def test_ocr_page_used_when_no_text(tmp_path, monkeypatch):
     assert result["broj_pad"] == 0
 
 
-def test_bad_pdf_returns_clear_error_and_no_validirana(tmp_path, monkeypatch):
+def test_bad_pdf_returns_clear_error_and_persists_failure(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     nacrt = _seed_nacrt(data_dir, REAL_DBF)
-    bad_pdf = tmp_path / "bad.pdf"
+    bad_pdf = data_dir / "bad.pdf"
     bad_pdf.write_bytes(b"%PDF-1.4\nthis is not a valid pdf content")
 
-    # force parser to fail
+    from app.adapters.cjenik_pdf import PdfCjenikError
+
     def boom(*args, **kwargs):
-        raise CjenikError("Ne mogu otvoriti PDF: korumpirana datoteka")
+        raise PdfCjenikError("Ne mogu otvoriti PDF: korumpirana datoteka")
 
     monkeypatch.setattr("app.services.cjenik_service.extract_control_samples", boom)
 
@@ -203,7 +204,9 @@ def test_bad_pdf_returns_clear_error_and_no_validirana(tmp_path, monkeypatch):
     finally:
         conn.close()
     assert verzija["status"] == "nacrt"
-    assert rez == []
+    assert len(rez) == len(SAMPLE_IDS)
+    assert all(r["prolaz"] == 0 for r in rez)
+    assert all("korumpirana datoteka" in (r["poruka"] or "") for r in rez)
 
 
 def test_ocr_failure_reports_error(tmp_path, monkeypatch):
@@ -223,9 +226,70 @@ def test_ocr_failure_reports_error(tmp_path, monkeypatch):
     conn = _otvori(data_dir)
     try:
         verzija = get_cjenik_verzija(conn, nacrt["verzija_id"])
+        rez = list_cjenik_validacija_rezultati(conn, nacrt["verzija_id"])
     finally:
         conn.close()
     assert verzija["status"] == "nacrt"
+    assert len(rez) == len(SAMPLE_IDS)
+    assert all(r["prolaz"] == 0 for r in rez)
+
+
+def test_pdf_outside_allowed_roots_is_rejected(tmp_path):
+    data_dir = tmp_path / "data"
+    nacrt = _seed_nacrt(data_dir, REAL_DBF)
+    outside = tmp_path / "outside.pdf"
+    outside.write_bytes(REAL_PDF_TRAVANJ.read_bytes())
+
+    with pytest.raises(CjenikError, match="import_file"):
+        validate_draft(data_dir, nacrt["verzija_id"], outside)
+
+
+def test_validation_pdf_does_not_overwrite_dbf_artifact(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    nacrt = _seed_nacrt(data_dir, REAL_DBF)
+    conn = _otvori(data_dir)
+    try:
+        dbf_putanja = Path(get_cjenik_verzija(conn, nacrt["verzija_id"])["datoteka_putanja"])
+    finally:
+        conn.close()
+    dbf_bytes = dbf_putanja.read_bytes()
+    pdf = data_dir / dbf_putanja.name
+    pdf.write_bytes(b"%PDF-1.4\nvalidacija")
+
+    monkeypatch.setattr(
+        "app.adapters.cjenik_pdf.extract_rows",
+        lambda path, use_ocr=True: _fake_pdf_rows_from_dbf(REAL_DBF),
+    )
+
+    result = validate_draft(data_dir, nacrt["verzija_id"], pdf)
+
+    assert dbf_putanja.read_bytes() == dbf_bytes
+    assert Path(result["pdf_putanja"]).name == f"validacija_{dbf_putanja.name}"
+    assert Path(result["pdf_putanja"]).read_bytes().startswith(b"%PDF")
+
+
+def test_status_changed_during_extraction_aborts(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    nacrt = _seed_nacrt(data_dir, REAL_DBF)
+
+    def mutiraj_status(path, sample_ids):
+        conn = _otvori(data_dir)
+        try:
+            update_cjenik_verzija_status(conn, nacrt["verzija_id"], "aktivna", commit=True)
+        finally:
+            conn.close()
+        return _fake_pdf_rows_from_dbf(REAL_DBF)
+
+    monkeypatch.setattr("app.services.cjenik_service.extract_control_samples", mutiraj_status)
+
+    with pytest.raises(CjenikError, match="nije nacrt"):
+        validate_draft(data_dir, nacrt["verzija_id"], REAL_PDF_TRAVANJ)
+
+    conn = _otvori(data_dir)
+    try:
+        assert get_cjenik_verzija(conn, nacrt["verzija_id"])["status"] == "aktivna"
+    finally:
+        conn.close()
 
 
 def test_admin_validate_route_shows_result(tmp_path, monkeypatch):
@@ -386,7 +450,7 @@ def test_missing_pdf_sample_is_reported_and_persisted(tmp_path, monkeypatch):
     assert persisted["cijena_pdf"] is None
 
 
-def test_missing_id_is_recovered_by_vrsta_sortiment_razred_cijena(tmp_path, monkeypatch):
+def test_missing_id_is_not_recovered_by_attribute_match(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     nacrt = _seed_nacrt(data_dir, REAL_DBF)
     rows = []
@@ -400,9 +464,10 @@ def test_missing_id_is_recovered_by_vrsta_sortiment_razred_cijena(tmp_path, monk
 
     result = validate_draft(data_dir, nacrt["verzija_id"], REAL_PDF_TRAVANJ)
 
-    recovered = [r for r in result["rezultati"] if r["sifra"] == "0711"][0]
-    assert recovered["prolaz"] is True
-    assert result["status"] == "validirana"
+    missing = [r for r in result["rezultati"] if r["sifra"] == "0711"][0]
+    assert missing["prolaz"] is False
+    assert "nije prona" in (missing["poruka"] or "").lower()
+    assert result["status"] == "nacrt"
 
 
 def test_fallback_ocr_error_is_reported(tmp_path, monkeypatch):

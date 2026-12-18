@@ -131,56 +131,11 @@ def _ocr_page_images(pdf_path: Path, page_indexes: list[int] | None = None) -> l
     return texts
 
 
-def _parse_line(line: str, wanted: set[str]) -> PdfSample | None:
-    raw = " ".join(line.split())
-    if not raw:
-        return None
-    tokens = SIFRA_TOKEN_RE.findall(raw)
-    sifra = None
-    for tok in tokens:
-        ns = _norm_sifra(tok)
-        if ns in wanted:
-            sifra = ns
-            break
-    if sifra is None:
-        return None
-    prices = CIJENA_RE.findall(raw)
-    if not prices:
-        return None
-    cijena = _norm_decimal(prices[-1])
-
-    vrsta = sortiment = razred = None
-    upper_tokens = [t.upper() for t in re.findall(r"\b[A-Za-z0-9]{1,4}\b", raw)]
-    two = [t for t in upper_tokens if re.fullmatch(r"\d{2}", t)]
-    one = [t for t in upper_tokens if re.fullmatch(r"[A-Z]", t) and t not in {"F", "L", "I", "M", "A", "B", "C", "D"}]
-    # prefer A/B/C/D as razred but exclude when ambiguous; collect separately
-    razredi = [t for t in upper_tokens if re.fullmatch(r"[ABCD]", t)]
-    if len(two) >= 2:
-        vrsta, sortiment = two[0], two[1]
-    if razredi:
-        # pick razred token that appears after sortiment token position heuristically: last A-D before prices
-        razred = razredi[-1]
-    return PdfSample(sifra=sifra, vrsta=vrsta, sortiment=sortiment, razred=razred, cijena=cijena, izvor="text")
-
-
-def _parse_samples_from_text(text: str, wanted: set[str]) -> dict[str, PdfSample]:
-    found: dict[str, PdfSample] = {}
-    for raw_line in text.splitlines():
-        sample = _parse_line(raw_line, wanted)
-        if sample is None or sample.sifra in found:
-            continue
-        found[sample.sifra] = sample
-    return found
-
-
 def _all_texts(pdf_path: Path) -> list[tuple[str, str]]:
     texts = _extract_text_pdfplumber(pdf_path)
     if not any(t.strip() for t in texts):
         texts = _extract_text_pypdf(pdf_path)
-    out = [("text", t) for t in texts if t and t.strip()]
-    missing_text = not out
-    # always also try OCR when there are image-heavy pages; caller decides
-    return out
+    return [("text", t) for t in texts if t and t.strip()]
 
 
 def extract_rows(pdf_path: str | Path, *, use_ocr: bool = True) -> list[PdfSample]:

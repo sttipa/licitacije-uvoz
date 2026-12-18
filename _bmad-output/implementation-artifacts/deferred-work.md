@@ -20,3 +20,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-1-uvoz-dbf-a-kao-nacrt-cjenika.md`
   summary: Ponoviti provjeru dupliciranog datuma unutar `BEGIN IMMEDIATE` kako bi se spriječila utrka dvaju istovremenih uvoza.
   evidence: Provjera se izvršava prije transakcije; nije demonstriran istovremeni POST. Razriješit će test s dva paralelna uvoza istog datuma.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-2-validacija-nacrta-prema-pdf-kontrolnim-uzorcima.md`
+  summary: Ciljati OCR samo na stranice/uzorke bez tekstnog sloja umjesto OCR-a cijelog PDF-a.
+  evidence: `extract_control_samples` prvo parsira tekst, zatim `extract_rows(use_ocr=True)` OCR-a sve stranice; kašnjenje je stvarno, ali ispravka zahtijeva novu logiku za odabir stranica koju spec ne specificira.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-2-validacija-nacrta-prema-pdf-kontrolnim-uzorcima.md`
+  summary: Ukloniti tri duplicirana testova aktivacije i odabira cjenika u `tests/test_cjenik_validacija.py`.
+  evidence: Ista imena pojavljuju se dvaput (`test_activate_validirana_blocks_same_date_and_keeps_existing_active`, `test_cannot_activate_nacrt`, `test_odabir_cjenika_po_datumu_bez_fallbacka`); duplikati su uvedeni kasnijim commitom `2cfda27`, ne Storyjem 1.2.
