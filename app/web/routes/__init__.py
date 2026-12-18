@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -15,7 +16,11 @@ from app.services.local_import_service import (
     save_franko,
     save_odustajanje,
 )
-from app.services.izracun_service import izracunaj_godinu, izracunaj_grupu_id_iz_paketa
+from app.services.izracun_service import (
+    izracunaj_godinu,
+    izracunaj_grupu_id_iz_paketa,
+    potvrdi_odabir_cjenika,
+)
 from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
 from app.services.paket_service import (
     download_paket_url,
@@ -129,7 +134,14 @@ def _render_grupe(
     )
 
 
-def _render_pivot(request: Request, *, godina: int | None = None, sumarija: str = "", kupac: str = ""):
+def _render_pivot(
+    request: Request,
+    *,
+    godina: int | None = None,
+    sumarija: str = "",
+    kupac: str = "",
+    izracun_poruka: str | None = None,
+):
     selected_year = godina or datetime.now().year
     data = get_dashboard_data(
         data_dir=_data_dir(request),
@@ -156,6 +168,7 @@ def _render_pivot(request: Request, *, godina: int | None = None, sumarija: str 
             "filters": data["filters"],
             "options": data["options"],
             "dashboard": data["dashboard"],
+            "izracun_poruka": izracun_poruka,
         },
     )
 
@@ -177,8 +190,16 @@ def grupe_page(
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
-def dashboard_page(request: Request, godina: int | None = None, sumarija: str = "", kupac: str = ""):
-    return _render_pivot(request, godina=godina, sumarija=sumarija, kupac=kupac)
+def dashboard_page(
+    request: Request,
+    godina: int | None = None,
+    sumarija: str = "",
+    kupac: str = "",
+    izracun_poruka: str | None = None,
+):
+    return _render_pivot(
+        request, godina=godina, sumarija=sumarija, kupac=kupac, izracun_poruka=izracun_poruka
+    )
 
 
 @router.post("/import-lokalni", response_class=HTMLResponse)
@@ -254,8 +275,20 @@ def pokreni_izracun(
     sumarija: str = Form(""),
     kupac: str = Form(""),
 ):
-    izracunaj_godinu(_data_dir(request), godina)
-    return RedirectResponse(url=f"/dashboard?godina={godina}&sumarija={sumarija}&kupac={kupac}", status_code=303)
+    data_dir = _data_dir(request)
+    summary = izracunaj_godinu(data_dir, godina)
+    dashboard = get_dashboard_data(data_dir, godina)["dashboard"]
+    razlozi = [f"{kod}={broj}" for kod, broj in dashboard["izracun_razlozi"].items() if broj]
+    poruka = (
+        f"Izracun zavrsen: {summary.get('izracunato', 0)} izracunato, "
+        f"{summary.get('rucno', 0)} rucno, {summary.get('nije_izracunato', 0)} nije izracunato."
+        + (f" Razlozi: {', '.join(razlozi)}." if razlozi else "")
+    )
+    url = (
+        f"/dashboard?godina={godina}&sumarija={quote(sumarija, safe='')}&kupac={quote(kupac, safe='')}"
+        f"&izracun_poruka={quote(poruka, safe='')}"
+    )
+    return RedirectResponse(url=url, status_code=303)
 
 
 @router.post("/grupe/odustajanje")
@@ -377,6 +410,8 @@ def _render_paketi_veze(request: Request, nadmetanje_id: int, *, godina: int | N
             "selected_year": selected_year,
             "nadmetanje_id": nadmetanje_id,
             "overview": overview,
+            "izracun_statusi": overview.get("izracun_statusi"),
+            "izracun_razlozi": overview.get("izracun_razlozi"),
             "poruka": poruka,
             "greska": greska,
         },
@@ -447,9 +482,54 @@ def paketi_izracunaj(
         if res["status"] == "izracunato":
             poruka = f"Grupa {grupa_id} izracunata: {res['vrijednost_ps']:.2f} EUR."
         elif res.get("preskoceno_rucno"):
-            greska = f"Grupa {grupa_id}: rucni iznos {res.get('rucna_vrijednost_ps')} EUR nije prepisan. Oznaci potvrdu za prepis."
+            greska = (
+                f"Grupa {grupa_id}: status rucno, rucni iznos {res.get('rucna_vrijednost_ps')} EUR "
+                f"nije prepisan. Oznaci potvrdu za prepis. Napomena: {res.get('razlog') or 'nema'}"
+            )
         else:
-            greska = f"Grupa {grupa_id}: {res['status']} - {res.get('razlog') or 'nema razloga'}"
+            kod = res.get("razlog") or "greska"
+            detalji = "; ".join(
+                f"{u.get('kod')}: {u.get('opis')}"
+                for u in (res.get("razlozi") or [])
+                if u.get("opis")
+            )
+            status = res.get("status") or "nepoznato"
+            greska = f"Grupa {grupa_id}: status {status}, primarni razlog {kod}" + (
+                f"; uzroci: {detalji}." if detalji else "."
+            )
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/odluka-cijene")
+def paketi_odluka_cijene(
+    request: Request,
+    nadmetanje_id: int,
+    grupa_id: int = Form(...),
+    paket_stavka_id: int = Form(...),
+    cjenik_stavka_id: int = Form(...),
+    godina: int = Form(...),
+):
+    poruka = greska = None
+    try:
+        res = potvrdi_odabir_cjenika(
+            _data_dir(request),
+            nadmetanje_id=int(nadmetanje_id),
+            grupa_id=int(grupa_id),
+            paket_stavka_id=int(paket_stavka_id),
+            cjenik_stavka_id=int(cjenik_stavka_id),
+        )
+        if res["status"] == "izracunato":
+            poruka = (
+                f"Odabir spremljen; grupa {grupa_id} izracunata: "
+                f"{res['vrijednost_ps']:.2f} EUR."
+            )
+        else:
+            poruka = (
+                f"Odabir spremljen za stavku; grupa {grupa_id} i dalje nije izracunata "
+                f"({res.get('razlog') or 'greska'})."
+            )
     except Exception as exc:
         greska = str(exc)
     return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)

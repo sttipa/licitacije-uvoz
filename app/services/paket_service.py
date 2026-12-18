@@ -9,11 +9,14 @@ from typing import Any
 
 import httpx
 
+from app.domain.models import IZRACUN_RAZLOGI, IZRACUN_STATUSES
+from app.services.izracun_service import _map_sortiment, _map_vrsta
 from app.storage.db import get_connection, init_db
 from app.storage.repo import (
     delete_paket_grupa_veza,
     delete_paket_stavke,
     get_nadmetanje_by_key,
+    parse_izracun_razlozi,
     get_paket,
     get_potvrdena_veza_za_grupu,
     get_potvrdena_veza_za_paket,
@@ -397,13 +400,91 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
         izracuni: dict[int, dict[str, Any] | None] = {}
         for g in potvrdene_grupe_rows:
             try:
+                veza = get_potvrdena_veza_za_grupu(conn, int(g["id"]))
                 row = conn.execute(
-                    "SELECT status, vrijednost_ps, razlog, izracunato_at, rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog FROM izracun_rezultat WHERE grupa_id=?",
+                    "SELECT id, status, vrijednost_ps, razlog, razlozi_json, izracunato_at, cjenik_verzija_id, "
+                    "rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog "
+                    "FROM izracun_rezultat WHERE grupa_id=?",
                     (int(g["id"]),),
                 ).fetchone()
-                izracuni[int(g["id"])] = dict(row) if row else None
+                izracun = dict(row) if row else None
+                if izracun:
+                    datum = str(g.get("datum_nadmetanja") or "")[:10]
+                    aktivni_cjenik = conn.execute(
+                        """
+                        SELECT id FROM cjenik_verzija
+                        WHERE status='aktivna' AND datum_primjene<=?
+                        ORDER BY datum_primjene DESC, id DESC LIMIT 1
+                        """,
+                        (datum,),
+                    ).fetchone() if datum else None
+                    verzija_opcija_id = int(aktivni_cjenik["id"]) if aktivni_cjenik else None
+                    izracun["razlozi"] = parse_izracun_razlozi(izracun.get("razlozi_json"))
+                    izracun["stavke"] = [
+                        dict(s) for s in conn.execute(
+                            "SELECT rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps, vrijednost, status, razlog "
+                            "FROM izracun_stavka WHERE rezultat_id=? ORDER BY rb",
+                            (int(izracun["id"]),),
+                        ).fetchall()
+                    ]
+                    paket_stavke = (
+                        list_paket_stavke(conn, int(veza["paket_id"])) if veza else []
+                    )
+                    paket_stavke_po_rb = {
+                        int(s["redni_broj"]): s for s in paket_stavke
+                    }
+                    for stavka in izracun["stavke"]:
+                        if stavka["status"] not in {"konflikt", "nerijeseno"}:
+                            continue
+                        paket_stavka = paket_stavke_po_rb.get(int(stavka["rb"]))
+                        if not paket_stavka:
+                            continue
+                        stavka["paket_stavka_id"] = int(paket_stavka["id"])
+                        verzija_id = verzija_opcija_id
+                        if not verzija_id:
+                            continue
+                        cijene = [
+                            dict(c) for c in conn.execute(
+                                """
+                                SELECT id, sifra, vrsta, sortiment, razred, cijena
+                                FROM cjenik_stavka WHERE verzija_id=?
+                                ORDER BY redni_broj, id
+                                """,
+                                (int(verzija_id),),
+                            ).fetchall()
+                        ]
+                        vrsta = _map_vrsta(paket_stavka.get("vrsta_drva"))
+                        sortiment = _map_sortiment(paket_stavka.get("sortiment"))
+                        candidates = [
+                            c for c in cijene
+                            if (not vrsta or str(c["vrsta"]) == vrsta)
+                            and (not sortiment or str(c["sortiment"]) == sortiment)
+                        ]
+                        stavka["cjenik_opcije"] = candidates or cijene
+                        selected = conn.execute(
+                            """
+                            SELECT cjenik_stavka_id
+                            FROM izracun_odluka_stavka
+                            WHERE grupa_id=? AND paket_stavka_id=? AND cjenik_verzija_id=?
+                            """,
+                            (int(g["id"]), int(paket_stavka["id"]), int(verzija_id)),
+                        ).fetchone()
+                        stavka["odabrana_cjenik_stavka_id"] = (
+                            int(selected["cjenik_stavka_id"]) if selected else None
+                        )
+                izracuni[int(g["id"])] = izracun
             except Exception:
                 izracuni[int(g["id"])] = None
+        status_counts = {status: 0 for status in IZRACUN_STATUSES}
+        razlog_counts = {kod: 0 for kod in IZRACUN_RAZLOGI}
+        for izracun in izracuni.values():
+            if not izracun:
+                continue
+            status = izracun.get("status")
+            if status in status_counts:
+                status_counts[status] += 1
+            if status == "nije_izracunato" and izracun.get("razlog") in razlog_counts:
+                razlog_counts[izracun["razlog"]] += 1
         return {
             "paketi": paketi,
             "veze": veze,
@@ -412,6 +493,8 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
             "nepovezani_paketi": [p for p in paketi if int(p["id"]) not in confirmed_paketi],
             "potvrdene_grupe": potvrdene_grupe_rows,
             "izracuni": izracuni,
+            "izracun_statusi": status_counts,
+            "izracun_razlozi": razlog_counts,
         }
     finally:
         conn.close()

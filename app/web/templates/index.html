@@ -400,6 +400,7 @@
   <div class="card">
     <h2 style="margin-top:0">Dashboard / Pivot ({{ selected_year }})</h2>
     <p class="muted">Sume i prosjek (ponderirani) reagiraju na filtere. "Vrijednost na p.s." se upisuje ručno; "EUR/m3 na p.s." se računa automatski.</p>
+    {% if izracun_poruka %}<p class="ok"><strong>{{ izracun_poruka }}</strong></p>{% endif %}
     <form method="get" action="/dashboard" class="row">
       <div>
         <label>Godina</label><br>
@@ -431,10 +432,33 @@
       <div class="box"><div class="label">Izlicitirano EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
       <div class="box"><div class="label">Prosjek iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
       <div class="box"><div class="label">Vrijednost na p.s. EUR (rucni unos)</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
-      <div class="box"><div class="label">Vrijednost na p.s. EUR (izracun)</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps_izracun) }}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. EUR (izracun)</div><div class="value">{% if dashboard.totals.vrijednost_ps_izracun is not none %}{{ "%.2f"|format(dashboard.totals.vrijednost_ps_izracun) }}{% else %}-{% endif %}</div></div>
       <div class="box"><div class="label">Placeno vise EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.placeno_vise) }}</div></div>
       <div class="box"><div class="label">Pokrivenost izracuna</div><div class="value">{{ dashboard.totals.izracunato_grupa }}/{{ dashboard.totals.ukupno_grupa }}</div></div>
       <div class="box"><div class="label">Razlika (lic. - p.s.) EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
+    </div>
+
+    <div style="margin-top:12px;">
+      <h3>Pokrivenost izračuna po statusu i razlogu</h3>
+      <p class="muted">Broje se prodane grupe obuhvaćene filterom. Neizračunate grupe nemaju iznos i ne ulaze u zbroj.</p>
+      <div style="display:flex; gap:16px; flex-wrap:wrap;">
+        <table style="width:auto; min-width:240px;">
+          <thead><tr><th>Status</th><th class="num">Broj grupa</th></tr></thead>
+          <tbody>
+            {% for status, broj in dashboard.izracun_statusi.items() %}
+            <tr><td>{{ status }}</td><td class="num">{{ broj }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <table style="width:auto; min-width:280px;">
+          <thead><tr><th>Primarni razlog</th><th class="num">Broj grupa</th></tr></thead>
+          <tbody>
+            {% for kod, broj in dashboard.izracun_razlozi.items() %}
+            <tr><td>{{ kod }}</td><td class="num">{{ broj }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <form method="post" action="/izracun/pokreni" style="margin-top:10px;">

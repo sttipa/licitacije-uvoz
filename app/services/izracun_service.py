@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
+from app.domain.models import IZRACUN_RAZLOGI, odaberi_primarni_razlog
 from app.storage.db import get_connection, init_db
 from app.storage.repo import (
     get_izracun_za_grupu,
@@ -167,68 +168,119 @@ def _money(v: Decimal) -> float:
     return float(v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _uzrok(kod: str, opis: str) -> dict[str, str]:
+    if kod not in IZRACUN_RAZLOGI:
+        raise ValueError(f"Nedopusteni kod razloga: {kod!r}")
+    return {"kod": kod, "opis": opis}
+
+
+def _neizracunato(
+    grupa_id: int,
+    uzroci: list[dict[str, str]],
+    *,
+    izracunato_at: str,
+    stavke: list[dict[str, Any]] | None = None,
+    cjenik_verzija_id: int | None = None,
+) -> dict[str, Any]:
+    if not uzroci:
+        uzroci = [_uzrok("greska", "Vrijednost grupe nije moguce odrediti.")]
+    return {
+        "grupa_id": int(grupa_id),
+        "status": "nije_izracunato",
+        "razlog": odaberi_primarni_razlog([u["kod"] for u in uzroci]),
+        "razlozi": uzroci,
+        "vrijednost_ps": None,
+        "stavke": list(stavke or []),
+        "cjenik_verzija_id": cjenik_verzija_id,
+        "izracunato_at": izracunato_at,
+    }
+
+
+def _rucno(
+    grupa_id: int,
+    *,
+    vrijednost_ps: float | None,
+    napomena: str,
+    izracunato_at: str,
+    auto: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "grupa_id": int(grupa_id),
+        "status": "rucno",
+        "razlog": napomena or "Rucni iznos je zakljucan.",
+        "razlozi": [],
+        "vrijednost_ps": vrijednost_ps,
+        "stavke": [],
+        "cjenik_verzija_id": None,
+        "izracunato_at": izracunato_at,
+        "rucna_vrijednost_ps": vrijednost_ps,
+        "automatska_vrijednost_ps": auto.get("vrijednost_ps") if auto.get("status") == "izracunato" else None,
+        "automatski_status": auto.get("status"),
+        "automatski_razlog": auto.get("razlog"),
+        "preskoceno_rucno": True,
+    }
+
+
 def izracunaj_grupu(conn, grupa: dict[str, Any], *, izracunato_at: str, force_rucno: bool = False) -> dict[str, Any]:
     grupa_id = int(grupa["id"])
-    existing = conn.execute("SELECT status, vrijednost_ps FROM izracun_rezultat WHERE grupa_id=?", (grupa_id,)).fetchone()
+    existing = conn.execute("SELECT status, vrijednost_ps, razlog FROM izracun_rezultat WHERE grupa_id=?", (grupa_id,)).fetchone()
     if existing and str(existing["status"]) == "rucno" and not force_rucno:
-        manual_value = float(existing["vrijednost_ps"]) if existing["vrijednost_ps"] is not None else None
         auto = izracunaj_grupu(conn, grupa, izracunato_at=izracunato_at, force_rucno=True)
-        auto_value = auto.get("vrijednost_ps") if auto.get("status") == "izracunato" else None
-        return {
-            "grupa_id": grupa_id, "status": "rucno",
-            "razlog": "Rucni iznos je zakljucan; automatski izracun nije prepisao iznos.",
-            "vrijednost_ps": manual_value,
-            "stavke": [], "cjenik_verzija_id": None, "izracunato_at": izracunato_at,
-            "rucna_vrijednost_ps": manual_value,
-            "automatska_vrijednost_ps": auto_value,
-            "automatski_status": auto.get("status"),
-            "automatski_razlog": auto.get("razlog"),
-            "preskoceno_rucno": True,
-        }
+        return _rucno(
+            grupa_id,
+            vrijednost_ps=existing["vrijednost_ps"],
+            napomena=str(existing["razlog"] or "").strip()
+            or "Rucni iznos je zakljucan; automatski izracun nije prepisao iznos.",
+            izracunato_at=izracunato_at,
+            auto=auto,
+        )
 
     datum = str(grupa.get("datum_nadmetanja") or "")[:10] or None
-    razlog_prefiks = None
-    if datum:
-        row = conn.execute(
-            "SELECT * FROM cjenik_verzija WHERE status='aktivna' AND datum_primjene<=? ORDER BY datum_primjene DESC, id DESC LIMIT 1",
-            (datum,),
-        ).fetchone()
-    else:
-        row = conn.execute(
-            "SELECT * FROM cjenik_verzija WHERE status='aktivna' ORDER BY datum_primjene DESC, id DESC LIMIT 1"
-        ).fetchone()
-        if row is not None:
-            razlog_prefiks = "Datum nadmetanja nedostaje; koristen najnoviji aktivni cjenik."
+    if not datum:
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nema_datuma_nadmetanja", "Nema datuma nadmetanja; nema pouzdanog izbora cjenika.")],
+            izracunato_at=izracunato_at,
+        )
+    row = conn.execute(
+        "SELECT * FROM cjenik_verzija WHERE status='aktivna' AND datum_primjene<=? ORDER BY datum_primjene DESC, id DESC LIMIT 1",
+        (datum,),
+    ).fetchone()
     if row is None:
-        kod = "nema_datuma_nadmetanja" if not datum else "nema_cjenika_za_datum"
-        return {
-            "grupa_id": grupa_id, "status": kod,
-            "razlog": f"{kod}: Nema aktivnog cjenika za datum nadmetanja (bez fallbacka)." if datum else f"{kod}: Nema aktivnog cjenika.",
-            "vrijednost_ps": None, "stavke": [], "cjenik_verzija_id": None, "izracunato_at": izracunato_at,
-        }
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nema_cjenika_za_datum", f"Nema aktivnog cjenika za datum {datum} (bez fallbacka).")],
+            izracunato_at=izracunato_at,
+        )
     cjenik = dict(row)
     kolicina = grupa.get("kolicina_m3")
     if kolicina is None:
-        return {
-            "grupa_id": grupa_id, "status": "greska", "razlog": "Nedostaje kolicina.",
-            "vrijednost_ps": None, "stavke": [{
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("greska", "Nedostaje kolicina.")],
+            izracunato_at=izracunato_at,
+            stavke=[{
                 "rb": 1, "vrsta_drva": grupa.get("vrsta_drva"), "kds": grupa.get("kds"),
                 "razred": None, "kolicina_m3": None, "cijena_ps": None, "vrijednost": None,
                 "status": "greska", "razlog": "Nedostaje kolicina.", "cjenik_stavka_sifra": None,
-            }], "cjenik_verzija_id": cjenik["id"], "izracunato_at": izracunato_at,
-        }
+            }],
+            cjenik_verzija_id=cjenik["id"],
+        )
 
     kds = str(grupa.get("kds") or "")
     vrsta_drva = str(grupa.get("vrsta_drva") or "")
     if not _map_vrsta(vrsta_drva) or not _map_sortiment(kds):
-        return {
-            "grupa_id": grupa_id, "status": "nerijesena_vrsta", "razlog": "nerijesena_vrsta: Nepoznato mapiranje vrste/sortimenta.",
-            "vrijednost_ps": None, "stavke": [{
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nerijesena_vrsta", "Nepoznato mapiranje vrste/sortimenta.")],
+            izracunato_at=izracunato_at,
+            stavke=[{
                 "rb": 1, "vrsta_drva": vrsta_drva or None, "kds": kds or None, "razred": None,
                 "kolicina_m3": float(kolicina), "cijena_ps": None, "vrijednost": None,
                 "status": "nerijeseno", "razlog": "Nepoznato mapiranje vrste/sortimenta.", "cjenik_stavka_sifra": None,
-            }], "cjenik_verzija_id": cjenik["id"], "izracunato_at": izracunato_at,
-        }
+            }],
+            cjenik_verzija_id=cjenik["id"],
+        )
 
     hit, odluka, konflikti = _match_cijena(
         conn, int(cjenik["id"]), vrsta_drva=vrsta_drva, sortiment=kds, razred=_map_razred_for_lookup(kds, _map_sortiment(kds)), kds=kds,
@@ -236,22 +288,26 @@ def izracunaj_grupu(conn, grupa: dict[str, Any], *, izracunato_at: str, force_ru
     if hit is None:
         status_stavke = "konflikt" if odluka == "konflikt" else "nerijeseno"
         razlog = ("Visestruki kandidati u cjeniku." if odluka == "konflikt" else "Nema jednoznacne cijene u aktivnom cjeniku.")
-        status_grupe = "nerijesen_konflikt" if odluka == "konflikt" else "nema_cijene"
-        return {
-            "grupa_id": grupa_id, "status": status_grupe, "razlog": f"{status_grupe}: {razlog} odluka={odluka or 'nema'}",
-            "vrijednost_ps": None, "stavke": [{
+        kod = "nerijesen_konflikt" if odluka == "konflikt" else "nema_cijene"
+        opis = f"{razlog} odluka={odluka or 'nema'}"
+        return _neizracunato(
+            grupa_id,
+            [_uzrok(kod, opis)],
+            izracunato_at=izracunato_at,
+            stavke=[{
                 "rb": 1, "vrsta_drva": vrsta_drva or None, "kds": kds or None,
                 "razred": _map_razred_for_lookup(kds, _map_sortiment(kds)), "kolicina_m3": float(kolicina),
                 "cijena_ps": None, "vrijednost": None, "status": status_stavke,
-                "razlog": f"{razlog} odluka={odluka or 'nema'}", "cjenik_stavka_sifra": None,
-            }], "cjenik_verzija_id": cjenik["id"], "izracunato_at": izracunato_at,
-        }
+                "razlog": opis, "cjenik_stavka_sifra": None,
+            }],
+            cjenik_verzija_id=cjenik["id"],
+        )
 
     cijena = Decimal(str(hit["cijena"]))
     kol = Decimal(str(kolicina))
     vrijednost = (cijena * kol).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return {
-        "grupa_id": grupa_id, "status": "izracunato", "razlog": razlog_prefiks,
+        "grupa_id": grupa_id, "status": "izracunato", "razlog": None, "razlozi": [],
         "vrijednost_ps": _money(vrijednost),
         "stavke": [{
             "rb": 1, "vrsta_drva": vrsta_drva or None, "kds": kds or None, "razred": hit.get("razred"),
@@ -321,7 +377,7 @@ def _alias_lookup(vrsta: str | None, sortiment: str | None) -> dict[str, Any] | 
 
 def _cjenik_rows(conn, verzija_id: int) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute(
-        "SELECT sifra, vrsta, sortiment, razred, cijena FROM cjenik_stavka WHERE verzija_id=? ORDER BY redni_broj, id",
+        "SELECT id, sifra, vrsta, sortiment, razred, cijena FROM cjenik_stavka WHERE verzija_id=? ORDER BY redni_broj, id",
         (int(verzija_id),),
     ).fetchall()]
 
@@ -408,97 +464,136 @@ def izracunaj_grupu_iz_paketa(conn, grupa: dict[str, Any], *, izracunato_at: str
     grupa_id = int(grupa["id"])
     existing = conn.execute("SELECT status, vrijednost_ps, razlog FROM izracun_rezultat WHERE grupa_id=?", (grupa_id,)).fetchone()
     manual_lock = existing is not None and str(existing["status"]) == "rucno" and not force
-    manual_value = float(existing["vrijednost_ps"]) if existing and existing["vrijednost_ps"] is not None else None
     if manual_lock:
         auto = izracunaj_grupu_iz_paketa(conn, grupa, izracunato_at=izracunato_at, force=True)
-        auto_value = auto.get("vrijednost_ps") if auto.get("status") == "izracunato" else None
-        return {
-            "grupa_id": grupa_id, "status": "rucno",
-            "razlog": "Rucni iznos je zakljucan; automatski izracun nije prepisao iznos.",
-            "vrijednost_ps": manual_value,
-            "stavke": [],
-            "cjenik_verzija_id": None,
-            "izracunato_at": izracunato_at,
-            "rucna_vrijednost_ps": manual_value,
-            "automatska_vrijednost_ps": auto_value,
-            "automatski_status": auto.get("status"),
-            "automatski_razlog": auto.get("razlog"),
-            "preskoceno_rucno": True,
-        }
+        vrijednost_ps = existing["vrijednost_ps"]
+        return _rucno(
+            grupa_id,
+            vrijednost_ps=None if vrijednost_ps is None else float(vrijednost_ps),
+            napomena=str(existing["razlog"] or "").strip()
+            or "Rucni iznos je zakljucan; automatski izracun nije prepisao iznos.",
+            izracunato_at=izracunato_at,
+            auto=auto,
+        )
     veza = get_potvrdena_veza_za_grupu(conn, grupa_id)
     if veza is None:
-        return {
-            "grupa_id": grupa_id, "status": "nema_paketa", "razlog": "nema_paketa: Nema potvrdene paket-grupa veze.",
-            "vrijednost_ps": None, "stavke": [], "cjenik_verzija_id": None, "izracunato_at": izracunato_at,
-        }
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nema_para", "Nema potvrdene paket-grupa veze.")],
+            izracunato_at=izracunato_at,
+        )
     paket = get_paket(conn, int(veza["paket_id"]))
     stavke = list_paket_stavke(conn, int(veza["paket_id"]))
-    if not paket or not stavke:
-        return {
-            "grupa_id": grupa_id, "status": "nema_stavki", "razlog": "nema_stavki: Paket nema ucitanih stavki rekapitulacije.",
-            "vrijednost_ps": None, "stavke": [], "cjenik_verzija_id": None, "izracunato_at": izracunato_at,
-        }
+    if not paket:
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("greska", "Veza na paket postoji, ali zapis paketa nije pronaden.")],
+            izracunato_at=izracunato_at,
+        )
+    if not stavke:
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nema_paketa", "Paket nema ucitanih stavki rekapitulacije.")],
+            izracunato_at=izracunato_at,
+        )
     datum = str(grupa.get("datum_nadmetanja") or "")[:10] or None
-    if datum:
-        cjenik = conn.execute(
-            "SELECT * FROM cjenik_verzija WHERE status='aktivna' AND datum_primjene<=? ORDER BY datum_primjene DESC, id DESC LIMIT 1",
-            (datum,),
-        ).fetchone()
-    else:
-        cjenik = None
+    if not datum:
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nema_datuma_nadmetanja", "Nema datuma nadmetanja; nema pouzdanog izbora cjenika.")],
+            izracunato_at=izracunato_at,
+        )
+    cjenik = conn.execute(
+        "SELECT * FROM cjenik_verzija WHERE status='aktivna' AND datum_primjene<=? ORDER BY datum_primjene DESC, id DESC LIMIT 1",
+        (datum,),
+    ).fetchone()
     if cjenik is None:
-        kod = "nema_datuma_nadmetanja" if not datum else "nema_cjenika_za_datum"
-        return {
-            "grupa_id": grupa_id, "status": kod,
-            "razlog": f"{kod}: Nema aktivnog cjenika za datum nadmetanja (bez fallbacka).",
-            "vrijednost_ps": None, "stavke": [], "cjenik_verzija_id": None, "izracunato_at": izracunato_at,
-        }
+        return _neizracunato(
+            grupa_id,
+            [_uzrok("nema_cjenika_za_datum", f"Nema aktivnog cjenika za datum {datum} (bez fallbacka).")],
+            izracunato_at=izracunato_at,
+        )
     cjenik = dict(cjenik)
     out_stavke: list[dict[str, Any]] = []
     total = Decimal("0")
-    ima_konflikta = False
-    razlozi: list[str] = []
+    uzroci: list[dict[str, str]] = []
     for s in stavke:
+        rb = int(s.get("redni_broj") or 0)
+        paket_stavka_id = int(s["id"])
         kolicina = s.get("kolicina_m3")
         if kolicina is None:
+            opis = f"Stavka {rb}: Nedostaje kolicina."
             out_stavke.append({
-                "rb": int(s.get("redni_broj") or 0), "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
+                "rb": rb, "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
                 "razred": s.get("razred"), "kolicina_m3": None, "cijena_ps": None, "vrijednost": None,
-                "status": "greska", "razlog": "Nedostaje kolicina.", "cjenik_stavka_sifra": None,
+                "status": "greska", "razlog": opis, "cjenik_stavka_sifra": None,
             })
-            ima_konflikta = True
+            uzroci.append(_uzrok("greska", opis))
             continue
-        hit, odluka, konflikti = _match_cijena(
-            conn, int(cjenik["id"]), vrsta_drva=s.get("vrsta_drva"), sortiment=s.get("sortiment"), razred=s.get("razred"), kds=s.get("sortiment")
-        )
+        odluka = conn.execute(
+            """
+            SELECT cs.id, cs.sifra, cs.vrsta, cs.sortiment, cs.razred, cs.cijena
+            FROM izracun_odluka_stavka io
+            JOIN cjenik_stavka cs ON cs.id = io.cjenik_stavka_id
+            WHERE io.grupa_id=? AND io.paket_stavka_id=? AND io.cjenik_verzija_id=?
+            """,
+            (grupa_id, paket_stavka_id, int(cjenik["id"])),
+        ).fetchone()
+        hit = dict(odluka) if odluka else None
+        if hit:
+            hit["_odluka"] = f"rucni_odabir:{hit['id']}"
+        vrsta_raw = str(s.get("vrsta_drva") or "").strip()
+        sortiment_raw = str(s.get("sortiment") or "").strip()
+        vrsta_m = _map_vrsta(vrsta_raw) if vrsta_raw else None
+        if vrsta_raw.isdigit():
+            vrsta_m = vrsta_raw.zfill(2)
+        sortiment_m = _map_sortiment(sortiment_raw) if sortiment_raw else None
+        if sortiment_raw.isdigit():
+            sortiment_m = sortiment_raw.zfill(2)
+        if not hit and (not vrsta_m or not sortiment_m):
+            opis = f"Stavka {rb}: Vrsta ili sortiment nije moguce jednoznacno preslikati u cjenik."
+            out_stavke.append({
+                "rb": rb, "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
+                "razred": s.get("razred"), "kolicina_m3": float(kolicina), "cijena_ps": None, "vrijednost": None,
+                "status": "nerijeseno", "razlog": opis, "cjenik_stavka_sifra": None,
+            })
+            uzroci.append(_uzrok("nerijesena_vrsta", opis))
+            continue
+        if not hit:
+            hit, odluka, konflikti = _match_cijena(
+                conn, int(cjenik["id"]), vrsta_drva=s.get("vrsta_drva"), sortiment=s.get("sortiment"), razred=s.get("razred"), kds=s.get("sortiment")
+            )
+        else:
+            odluka, konflikti = "rucni_odabir", []
         if hit is None:
             status = "konflikt" if odluka == "konflikt" else "nerijeseno"
+            kod = "nerijesen_konflikt" if odluka == "konflikt" else "nema_cijene"
             razlog = (f"Visestruki kandidati u cjeniku ({len(konflikti)})." if odluka == "konflikt"
                       else "Nema jednoznacne cijene u aktivnom cjeniku.")
+            opis = f"Stavka {rb}: {razlog} odluka={odluka or 'nema'}"
             out_stavke.append({
-                "rb": int(s.get("redni_broj") or 0), "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
+                "rb": rb, "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
                 "razred": s.get("razred"), "kolicina_m3": float(kolicina), "cijena_ps": None, "vrijednost": None,
-                "status": status, "razlog": f"{razlog} odluka={odluka or 'nema'}", "cjenik_stavka_sifra": None,
+                "status": status, "razlog": opis, "cjenik_stavka_sifra": None,
             })
-            ima_konflikta = True
-            razlozi.append(f"stavka {s.get('redni_broj')}: {razlog}")
+            uzroci.append(_uzrok(kod, opis))
             continue
         cijena = Decimal(str(hit["cijena"]))
         vrijednost = (cijena * Decimal(str(kolicina))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         total += vrijednost
         out_stavke.append({
-            "rb": int(s.get("redni_broj") or 0), "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
+            "rb": rb, "vrsta_drva": s.get("vrsta_drva"), "kds": s.get("sortiment"),
             "razred": s.get("razred"), "kolicina_m3": float(kolicina), "cijena_ps": float(cijena),
             "vrijednost": float(vrijednost), "status": "ok",
             "razlog": f"izvor={hit['_odluka']}", "cjenik_stavka_sifra": hit.get("sifra"),
         })
-    if ima_konflikta:
-        return {
-            "grupa_id": grupa_id, "status": "nije_izracunato", "razlog": " | ".join(razlozi) or "Barem jedna stavka nema jednoznacnu cijenu.",
-            "vrijednost_ps": None, "stavke": out_stavke, "cjenik_verzija_id": cjenik["id"], "izracunato_at": izracunato_at,
-        }
+    if uzroci:
+        return _neizracunato(
+            grupa_id, uzroci, izracunato_at=izracunato_at,
+            stavke=out_stavke, cjenik_verzija_id=cjenik["id"],
+        )
     return {
-        "grupa_id": grupa_id, "status": "izracunato", "razlog": None,
+        "grupa_id": grupa_id, "status": "izracunato", "razlog": None, "razlozi": [],
         "vrijednost_ps": float(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "stavke": out_stavke, "cjenik_verzija_id": cjenik["id"], "izracunato_at": izracunato_at,
     }
@@ -528,5 +623,102 @@ def izracunaj_grupu_id_iz_paketa(data_dir: str | Path, grupa_id: int, *, force_r
             conn.rollback()
             raise
         return result
+    finally:
+        conn.close()
+
+
+def potvrdi_odabir_cjenika(
+    data_dir: str | Path,
+    *,
+    nadmetanje_id: int,
+    grupa_id: int,
+    paket_stavka_id: int,
+    cjenik_stavka_id: int,
+    potvrdio: str = "korisnik",
+) -> dict[str, Any]:
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    izracunato_at = datetime.now().isoformat(timespec="seconds")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        grupa_row = conn.execute(
+            """
+            SELECT g.*, n.datum_nadmetanja, n.godina, n.id AS nadmetanje_id
+            FROM grupe_prodane g JOIN nadmetanja n ON n.id=g.nadmetanje_id
+            WHERE g.id=?
+            """,
+            (int(grupa_id),),
+        ).fetchone()
+        if not grupa_row or int(grupa_row["nadmetanje_id"]) != int(nadmetanje_id):
+            raise ValueError("Grupa ne pripada odabranom nadmetanju.")
+        veza = get_potvrdena_veza_za_grupu(conn, int(grupa_id))
+        if not veza:
+            raise ValueError("Za rješavanje cijene potrebna je potvrđena veza Paket–Grupa.")
+        paket_stavka = conn.execute(
+            "SELECT id, redni_broj FROM paket_stavka WHERE id=? AND paket_id=?",
+            (int(paket_stavka_id), int(veza["paket_id"])),
+        ).fetchone()
+        if not paket_stavka:
+            raise ValueError("Stavka ne pripada potvrđenom paketu ove grupe.")
+        datum = str(grupa_row["datum_nadmetanja"] or "")[:10]
+        if not datum:
+            raise ValueError("Nedostaje datum nadmetanja; nije moguće odabrati važeći cjenik.")
+        cjenik = conn.execute(
+            "SELECT id FROM cjenik_verzija WHERE status='aktivna' AND datum_primjene<=? ORDER BY datum_primjene DESC, id DESC LIMIT 1",
+            (datum,),
+        ).fetchone()
+        if not cjenik:
+            raise ValueError(f"Nema aktivnog cjenika za datum {datum}.")
+        cijena = conn.execute(
+            "SELECT id FROM cjenik_stavka WHERE id=? AND verzija_id=?",
+            (int(cjenik_stavka_id), int(cjenik["id"])),
+        ).fetchone()
+        if not cijena:
+            raise ValueError("Odabrana cijena ne pripada važećem cjeniku za datum nadmetanja.")
+        existing = conn.execute(
+            "SELECT status FROM izracun_rezultat WHERE grupa_id=?",
+            (int(grupa_id),),
+        ).fetchone()
+        if existing and str(existing["status"]) == "rucno":
+            raise ValueError("Grupa ima ručni iznos; eksplicitno ga zamijenite prije rješavanja cijena.")
+
+        before = izracunaj_grupu_iz_paketa(
+            conn, dict(grupa_row), izracunato_at=izracunato_at, force=True
+        )
+        unresolved = next(
+            (
+                stavka for stavka in before["stavke"]
+                if int(stavka["rb"]) == int(paket_stavka["redni_broj"])
+            ),
+            None,
+        )
+        if not unresolved or unresolved.get("status") not in {"konflikt", "nerijeseno"}:
+            raise ValueError("Odluka se može spremiti samo za neriješenu stavku.")
+
+        conn.execute(
+            """
+            INSERT INTO izracun_odluka_stavka
+                (grupa_id, paket_stavka_id, cjenik_verzija_id, cjenik_stavka_id, potvrdio, odabrano_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(grupa_id, paket_stavka_id, cjenik_verzija_id) DO UPDATE SET
+                cjenik_stavka_id=excluded.cjenik_stavka_id,
+                potvrdio=excluded.potvrdio,
+                odabrano_at=excluded.odabrano_at
+            """,
+            (
+                int(grupa_id), int(paket_stavka_id), int(cjenik["id"]), int(cjenik_stavka_id),
+                str(potvrdio), izracunato_at,
+            ),
+        )
+        result = izracunaj_grupu_iz_paketa(
+            conn, dict(grupa_row), izracunato_at=izracunato_at, force=True
+        )
+        rid = upsert_izracun_rezultat(conn, result, commit=False)
+        replace_izracun_stavke(conn, rid, result["stavke"], commit=False)
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()

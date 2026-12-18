@@ -1,9 +1,37 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any, Optional
 
 from app.domain.models import validate_status
+
+
+def parse_izracun_razlozi(raw: Any) -> list[dict[str, str]]:
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(value, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in value:
+        if isinstance(item, dict):
+            kod = str(item.get("kod") or "")
+            opis = str(item.get("opis") or "")
+        else:
+            kod, opis = str(item), ""
+        if kod:
+            out.append({"kod": kod, "opis": opis})
+    return out
+
+
+def _serialize_izracun_razlozi(razlozi: list[dict[str, Any]] | None) -> str | None:
+    if not razlozi:
+        return None
+    return json.dumps(razlozi, ensure_ascii=False)
 
 
 def insert_nadmetanje_log(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = True) -> int:
@@ -259,7 +287,8 @@ def insert_grupa_neprodana(conn: sqlite3.Connection, nadmetanje_id: int, record:
 
 def list_prodane_grupe(conn: sqlite3.Connection, godina: int, *, include_odustale: bool = False) -> list[dict[str, Any]]:
     q = """
-        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status, ir.razlog AS izracun_razlog
+        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status,
+               ir.razlog AS izracun_razlog, ir.razlozi_json AS izracun_razlozi_json
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
         LEFT JOIN izracun_rezultat ir ON ir.grupa_id = g.id
@@ -269,7 +298,10 @@ def list_prodane_grupe(conn: sqlite3.Connection, godina: int, *, include_odustal
         q += " AND COALESCE(g.odustao, 0) = 0"
     q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke"
     cur = conn.execute(q, (int(godina),))
-    return [dict(row) for row in cur.fetchall()]
+    rows = [dict(row) for row in cur.fetchall()]
+    for row in rows:
+        row["izracun_razlozi"] = parse_izracun_razlozi(row.get("izracun_razlozi_json"))
+    return rows
 
 
 def list_odustale_grupe(
@@ -315,7 +347,8 @@ def list_prodane_filtered(
     include_odustale: bool = False,
 ) -> list[dict[str, Any]]:
     q = """
-        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status, ir.razlog AS izracun_razlog
+        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status,
+               ir.razlog AS izracun_razlog, ir.razlozi_json AS izracun_razlozi_json
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
         LEFT JOIN izracun_rezultat ir ON ir.grupa_id = g.id
@@ -332,7 +365,10 @@ def list_prodane_filtered(
         params.append(kupac)
     q += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke"
     cur = conn.execute(q, params)
-    return [dict(row) for row in cur.fetchall()]
+    rows = [dict(row) for row in cur.fetchall()]
+    for row in rows:
+        row["izracun_razlozi"] = parse_izracun_razlozi(row.get("izracun_razlozi_json"))
+    return rows
 
 
 def list_neprodane_filtered(
@@ -637,9 +673,10 @@ def upsert_izracun_rezultat(conn: sqlite3.Connection, record: dict[str, Any], *,
         """
         INSERT INTO izracun_rezultat (
             grupa_id, cjenik_verzija_id, status, razlog, vrijednost_ps, izracunato_at,
-            rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog
+            rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog,
+            razlozi_json
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(grupa_id) DO UPDATE SET
             cjenik_verzija_id=excluded.cjenik_verzija_id,
             status=excluded.status,
@@ -649,7 +686,8 @@ def upsert_izracun_rezultat(conn: sqlite3.Connection, record: dict[str, Any], *,
             rucna_vrijednost_ps=excluded.rucna_vrijednost_ps,
             automatska_vrijednost_ps=excluded.automatska_vrijednost_ps,
             automatski_status=excluded.automatski_status,
-            automatski_razlog=excluded.automatski_razlog
+            automatski_razlog=excluded.automatski_razlog,
+            razlozi_json=excluded.razlozi_json
         """,
         (
             int(record["grupa_id"]),
@@ -662,6 +700,7 @@ def upsert_izracun_rezultat(conn: sqlite3.Connection, record: dict[str, Any], *,
             record.get("automatska_vrijednost_ps"),
             record.get("automatski_status"),
             record.get("automatski_razlog"),
+            _serialize_izracun_razlozi(record.get("razlozi")),
         ),
     )
     row = conn.execute("SELECT id FROM izracun_rezultat WHERE grupa_id = ?", (int(record["grupa_id"]),)).fetchone()
@@ -710,6 +749,7 @@ def get_izracun_za_grupu(conn: sqlite3.Connection, grupa_id: int) -> dict[str, A
     if not row:
         return None
     result = dict(row)
+    result["razlozi"] = parse_izracun_razlozi(result.get("razlozi_json"))
     stavke = conn.execute(
         """
         SELECT rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps, vrijednost, status, razlog, cjenik_stavka_sifra
@@ -738,7 +778,7 @@ def list_grupe_za_izracun(conn: sqlite3.Connection, godina: int) -> list[dict[st
 def list_prodane_grupe_za_nadmetanje(conn: sqlite3.Connection, nadmetanje_id: int) -> list[dict[str, Any]]:
     cur = conn.execute(
         """
-        SELECT g.*, n.godina, n.broj_nadmetanja
+        SELECT g.*, n.godina, n.broj_nadmetanja, n.datum_nadmetanja
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
         WHERE g.nadmetanje_id = ? AND COALESCE(g.odustao,0)=0
@@ -883,7 +923,7 @@ def replace_paket_stavke(conn: sqlite3.Connection, paket_id: int, rows: list[dic
 def list_paket_stavke(conn: sqlite3.Connection, paket_id: int) -> list[dict[str, Any]]:
     cur = conn.execute(
         """
-        SELECT rb, redni_broj, vrsta_drva, sortiment, razred, kolicina_m3, jedinica, izvorni_tekst, napomena
+        SELECT id, rb, redni_broj, vrsta_drva, sortiment, razred, kolicina_m3, jedinica, izvorni_tekst, napomena
         FROM paket_stavka WHERE paket_id=? ORDER BY redni_broj, id
         """,
         (int(paket_id),),

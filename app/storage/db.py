@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS izracun_rezultat (
     automatska_vrijednost_ps REAL,
     automatski_status TEXT,
     automatski_razlog TEXT,
+    razlozi_json TEXT,
     UNIQUE (grupa_id)
 );
 """
@@ -415,6 +416,112 @@ def _migrate_izracun_diff_columns(conn: sqlite3.Connection) -> None:
             conn.execute(ddl)
 
 
+def _migrate_izracun_razlozi_json(conn: sqlite3.Connection) -> None:
+    cols = _table_columns(conn, "izracun_rezultat")
+    if cols and "razlozi_json" not in cols:
+        conn.execute("ALTER TABLE izracun_rezultat ADD COLUMN razlozi_json TEXT")
+    cols = _table_columns(conn, "izracun_rezultat")
+    if not cols or "status" not in cols:
+        return
+    allowed = (
+        "nema_paketa",
+        "nema_para",
+        "nema_cijene",
+        "nema_cjenika_za_datum",
+        "nema_datuma_nadmetanja",
+        "nerijesen_konflikt",
+        "nerijesena_vrsta",
+        "greska",
+    )
+    allowed_sql = ", ".join("?" for _ in allowed)
+    conn.execute(
+        f"""
+        UPDATE izracun_rezultat
+        SET razlog = CASE
+            WHEN razlog IN ({allowed_sql}) THEN razlog
+            WHEN status IN ({allowed_sql}) THEN status
+            WHEN status = 'nema_stavki' THEN 'nema_paketa'
+            WHEN status = 'konflikt' THEN 'nerijesen_konflikt'
+            ELSE 'greska'
+        END
+        WHERE status NOT IN ('izracunato', 'rucno', 'nije_izracunato')
+        """,
+        (*allowed, *allowed),
+    )
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET status = 'nije_izracunato', vrijednost_ps = NULL
+        WHERE status NOT IN ('izracunato', 'rucno', 'nije_izracunato')
+        """
+    )
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET vrijednost_ps = COALESCE(vrijednost_ps, rucna_vrijednost_ps),
+            razlog = CASE
+                WHEN razlog IS NULL OR TRIM(razlog) = '' THEN 'Rucni iznos je zakljucan.'
+                ELSE razlog
+            END
+        WHERE status = 'rucno'
+        """
+    )
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET status = 'nije_izracunato',
+            vrijednost_ps = NULL,
+            razlog = 'greska',
+            razlozi_json = '[{"kod":"greska","opis":"Migrirani rucni zapis nema iznos."}]'
+        WHERE status = 'rucno' AND vrijednost_ps IS NULL
+        """
+    )
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET vrijednost_ps = NULL
+        WHERE status = 'nije_izracunato'
+        """
+    )
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET razlog = NULL,
+            razlozi_json = NULL
+        WHERE status = 'izracunato'
+        """
+    )
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET razlog = CASE
+            WHEN razlog IN ('nema_paketa','nema_para','nema_cijene','nema_cjenika_za_datum','nema_datuma_nadmetanja','nerijesen_konflikt','nerijesena_vrsta','greska')
+                THEN razlog
+            ELSE 'greska'
+        END
+        WHERE status = 'nije_izracunato' AND (razlog IS NULL OR TRIM(razlog) = '' OR razlog NOT IN
+            ('nema_paketa','nema_para','nema_cijene','nema_cjenika_za_datum','nema_datuma_nadmetanja','nerijesen_konflikt','nerijesena_vrsta','greska'))
+        """
+    )
+
+
+def _migrate_izracun_odluka_stavka(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS izracun_odluka_stavka (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            grupa_id INTEGER NOT NULL REFERENCES grupe_prodane(id) ON DELETE CASCADE,
+            paket_stavka_id INTEGER NOT NULL REFERENCES paket_stavka(id) ON DELETE CASCADE,
+            cjenik_verzija_id INTEGER NOT NULL REFERENCES cjenik_verzija(id) ON DELETE CASCADE,
+            cjenik_stavka_id INTEGER NOT NULL REFERENCES cjenik_stavka(id) ON DELETE CASCADE,
+            potvrdio TEXT NOT NULL,
+            odabrano_at TEXT NOT NULL,
+            UNIQUE (grupa_id, paket_stavka_id, cjenik_verzija_id)
+        )
+        """
+    )
+
+
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:
     db_path = resolve_db_path(data_dir, db_name)
     conn = get_connection(db_path)
@@ -426,6 +533,8 @@ def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) 
         ensure_nadmetanja_datum_otvaranja_columns(conn)
         _migrate_paket_grupa_veza(conn)
         _migrate_izracun_diff_columns(conn)
+        _migrate_izracun_razlozi_json(conn)
+        _migrate_izracun_odluka_stavka(conn)
         conn.commit()
     finally:
         conn.close()
