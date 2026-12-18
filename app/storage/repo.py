@@ -34,6 +34,51 @@ def _serialize_izracun_razlozi(razlozi: list[dict[str, Any]] | None) -> str | No
     return json.dumps(razlozi, ensure_ascii=False)
 
 
+def insert_izracun_dogadaj(
+    conn: sqlite3.Connection,
+    *,
+    grupa_id: int,
+    vrsta: str,
+    dogodilo_at: str,
+    podaci: dict[str, Any],
+    commit: bool = False,
+) -> int:
+    allowed = {
+        "izracun", "preracun", "rucna_korekcija", "migracija",
+        "paket_povezan", "cjenik_promijenjen", "greska",
+    }
+    if vrsta not in allowed:
+        raise ValueError(f"Nedopusten tip dogadaja izracuna: {vrsta!r}")
+    cur = conn.execute(
+        """
+        INSERT INTO izracun_dogadaj (grupa_id, vrsta, dogodilo_at, podaci_json)
+        VALUES (?, ?, ?, ?)
+        """,
+        (int(grupa_id), vrsta, str(dogodilo_at), json.dumps(podaci, ensure_ascii=False)),
+    )
+    if commit:
+        conn.commit()
+    return int(cur.lastrowid)
+
+
+def list_izracun_dogadaji(conn: sqlite3.Connection, grupa_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT id, vrsta, dogodilo_at, podaci_json
+        FROM izracun_dogadaj
+        WHERE grupa_id=?
+        ORDER BY id DESC
+        """,
+        (int(grupa_id),),
+    ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["podaci"] = json.loads(item.pop("podaci_json"))
+        result.append(item)
+    return result
+
+
 def insert_nadmetanje_log(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = True) -> int:
     status = validate_status(record["status"])
     cur = conn.execute(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -184,6 +185,19 @@ CREATE TABLE IF NOT EXISTS izracun_stavka (
     status TEXT NOT NULL,
     razlog TEXT,
     cjenik_stavka_sifra TEXT
+);
+"""
+
+CREATE_IZRACUN_DOGADAJ = """
+CREATE TABLE IF NOT EXISTS izracun_dogadaj (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    grupa_id INTEGER NOT NULL REFERENCES grupe_prodane(id) ON DELETE CASCADE,
+    vrsta TEXT NOT NULL CHECK (vrsta IN (
+        'izracun', 'preracun', 'rucna_korekcija', 'migracija',
+        'paket_povezan', 'cjenik_promijenjen', 'greska'
+    )),
+    dogodilo_at TEXT NOT NULL,
+    podaci_json TEXT NOT NULL
 );
 """
 
@@ -520,6 +534,49 @@ def _migrate_izracun_odluka_stavka(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    conn.execute(CREATE_IZRACUN_DOGADAJ)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_izracun_dogadaj_grupa ON izracun_dogadaj(grupa_id, id)")
+    postojece = conn.execute(
+        """
+        SELECT ir.*
+        FROM izracun_rezultat ir
+        WHERE NOT EXISTS (
+            SELECT 1 FROM izracun_dogadaj d WHERE d.grupa_id=ir.grupa_id
+        )
+        ORDER BY ir.grupa_id
+        """
+    ).fetchall()
+    for rezultat in postojece:
+        stavke = conn.execute(
+            """
+            SELECT rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps,
+                   vrijednost, status, razlog, cjenik_stavka_sifra
+            FROM izracun_stavka WHERE rezultat_id=? ORDER BY rb
+            """,
+            (int(rezultat["id"]),),
+        ).fetchall()
+        podaci = {
+            "izvor": "migracija",
+            "prethodno": None,
+            "novo": {
+                "status": rezultat["status"],
+                "razlog": rezultat["razlog"],
+                "vrijednost_ps": rezultat["vrijednost_ps"],
+                "cjenik_verzija_id": rezultat["cjenik_verzija_id"],
+                "stavke": [dict(stavka) for stavka in stavke],
+            },
+        }
+        conn.execute(
+            """
+            INSERT INTO izracun_dogadaj (grupa_id, vrsta, dogodilo_at, podaci_json)
+            VALUES (?, 'migracija', ?, ?)
+            """,
+            (
+                int(rezultat["grupa_id"]),
+                str(rezultat["izracunato_at"]),
+                json.dumps(podaci, ensure_ascii=False),
+            ),
+        )
 
 
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:

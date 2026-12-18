@@ -11,6 +11,7 @@ from app.storage.repo import (
     get_izracun_za_grupu,
     get_paket,
     get_potvrdena_veza_za_grupu,
+    insert_izracun_dogadaj,
     list_grupe_za_izracun,
     list_paket_stavke,
     replace_izracun_stavke,
@@ -221,6 +222,85 @@ def _rucno(
     }
 
 
+def _spremi_izracun_s_tragom(
+    conn,
+    result: dict[str, Any],
+    *,
+    izvor: str,
+) -> int:
+    grupa_id = int(result["grupa_id"])
+    prethodno = conn.execute(
+        "SELECT status, razlog, vrijednost_ps, izracunato_at FROM izracun_rezultat WHERE grupa_id=?",
+        (grupa_id,),
+    ).fetchone()
+    rid = upsert_izracun_rezultat(conn, result, commit=False)
+    replace_izracun_stavke(conn, rid, result.get("stavke") or [], commit=False)
+    dogadaj = "preracun" if prethodno else "izracun"
+    insert_izracun_dogadaj(
+        conn,
+        grupa_id=grupa_id,
+        vrsta=dogadaj,
+        dogodilo_at=str(result["izracunato_at"]),
+        podaci={
+            "izvor": izvor,
+            "prethodno": dict(prethodno) if prethodno else None,
+            "novo": {
+                "status": result["status"],
+                "razlog": result.get("razlog"),
+                "razlozi": result.get("razlozi") or [],
+                "vrijednost_ps": result.get("vrijednost_ps"),
+                "cjenik_verzija_id": result.get("cjenik_verzija_id"),
+                "automatska_vrijednost_ps": result.get("automatska_vrijednost_ps"),
+                "automatski_status": result.get("automatski_status"),
+                "automatski_razlog": result.get("automatski_razlog"),
+                "stavke": [
+                    {
+                        "rb": stavka.get("rb"),
+                        "vrsta_drva": stavka.get("vrsta_drva"),
+                        "sortiment": stavka.get("kds"),
+                        "razred": stavka.get("razred"),
+                        "kolicina_m3": stavka.get("kolicina_m3"),
+                        "cijena_ps": stavka.get("cijena_ps"),
+                        "vrijednost": stavka.get("vrijednost"),
+                        "status": stavka.get("status"),
+                        "razlog": stavka.get("razlog"),
+                        "cjenik_stavka_sifra": stavka.get("cjenik_stavka_sifra"),
+                    }
+                    for stavka in result.get("stavke") or []
+                ],
+            },
+        },
+        commit=False,
+    )
+    return rid
+
+
+def _zabiljezi_gresku_izracuna(
+    conn,
+    grupa_id: int,
+    *,
+    izvor: str,
+    dogodilo_at: str,
+    greska: Exception,
+) -> None:
+    conn.execute("BEGIN IMMEDIATE")
+    insert_izracun_dogadaj(
+        conn,
+        grupa_id=int(grupa_id),
+        vrsta="greska",
+        dogodilo_at=dogodilo_at,
+        podaci={
+            "izvor": izvor,
+            "greska": {
+                "tip": type(greska).__name__,
+                "poruka": str(greska),
+            },
+        },
+        commit=False,
+    )
+    conn.commit()
+
+
 def izracunaj_grupu(conn, grupa: dict[str, Any], *, izracunato_at: str, force_rucno: bool = False) -> dict[str, Any]:
     grupa_id = int(grupa["id"])
     existing = conn.execute("SELECT status, vrijednost_ps, razlog FROM izracun_rezultat WHERE grupa_id=?", (grupa_id,)).fetchone()
@@ -325,14 +405,20 @@ def izracunaj_godinu(data_dir: str, godina: int, *, force_rucno: bool = False) -
     try:
         grupe = list_grupe_za_izracun(conn, godina)
         for grupa in grupe:
-            result = izracunaj_grupu(conn, grupa, izracunato_at=izracunato_at, force_rucno=force_rucno)
-            conn.execute("BEGIN IMMEDIATE")
             try:
-                rid = upsert_izracun_rezultat(conn, result, commit=False)
-                replace_izracun_stavke(conn, rid, result["stavke"], commit=False)
+                result = izracunaj_grupu(conn, grupa, izracunato_at=izracunato_at, force_rucno=force_rucno)
+                conn.execute("BEGIN IMMEDIATE")
+                _spremi_izracun_s_tragom(conn, result, izvor="legacy")
                 conn.commit()
-            except Exception:
+            except Exception as exc:
                 conn.rollback()
+                _zabiljezi_gresku_izracuna(
+                    conn,
+                    int(grupa["id"]),
+                    izvor="legacy",
+                    dogodilo_at=izracunato_at,
+                    greska=exc,
+                )
                 raise
             summary[result["status"]] = summary.get(result["status"], 0) + 1
         summary["ukupno"] = len(grupe)
@@ -603,6 +689,7 @@ def izracunaj_grupu_id_iz_paketa(data_dir: str | Path, grupa_id: int, *, force_r
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     izracunato_at = datetime.now().isoformat(timespec="seconds")
+    grupa: dict[str, Any] | None = None
     try:
         grupa = conn.execute(
             """
@@ -613,14 +700,21 @@ def izracunaj_grupu_id_iz_paketa(data_dir: str | Path, grupa_id: int, *, force_r
         ).fetchone()
         if not grupa:
             raise ValueError("Grupa ne postoji.")
-        result = izracunaj_grupu_iz_paketa(conn, dict(grupa), izracunato_at=izracunato_at, force=force_rucno)
-        conn.execute("BEGIN IMMEDIATE")
+        grupa = dict(grupa)
         try:
-            rid = upsert_izracun_rezultat(conn, result, commit=False)
-            replace_izracun_stavke(conn, rid, result["stavke"], commit=False)
+            result = izracunaj_grupu_iz_paketa(conn, grupa, izracunato_at=izracunato_at, force=force_rucno)
+            conn.execute("BEGIN IMMEDIATE")
+            _spremi_izracun_s_tragom(conn, result, izvor="paket")
             conn.commit()
-        except Exception:
+        except Exception as exc:
             conn.rollback()
+            _zabiljezi_gresku_izracuna(
+                conn,
+                int(grupa["id"]),
+                izvor="paket",
+                dogodilo_at=izracunato_at,
+                greska=exc,
+            )
             raise
         return result
     finally:
@@ -639,6 +733,7 @@ def potvrdi_odabir_cjenika(
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     izracunato_at = datetime.now().isoformat(timespec="seconds")
+    odluka_spremljena = False
     try:
         conn.execute("BEGIN IMMEDIATE")
         grupa_row = conn.execute(
@@ -710,15 +805,23 @@ def potvrdi_odabir_cjenika(
                 str(potvrdio), izracunato_at,
             ),
         )
+        odluka_spremljena = True
         result = izracunaj_grupu_iz_paketa(
             conn, dict(grupa_row), izracunato_at=izracunato_at, force=True
         )
-        rid = upsert_izracun_rezultat(conn, result, commit=False)
-        replace_izracun_stavke(conn, rid, result["stavke"], commit=False)
+        _spremi_izracun_s_tragom(conn, result, izvor="odluka_cjenika")
         conn.commit()
         return result
-    except Exception:
+    except Exception as exc:
         conn.rollback()
+        if odluka_spremljena:
+            _zabiljezi_gresku_izracuna(
+                conn,
+                int(grupa_id),
+                izvor="odluka_cjenika",
+                dogodilo_at=izracunato_at,
+                greska=exc,
+            )
         raise
     finally:
         conn.close()

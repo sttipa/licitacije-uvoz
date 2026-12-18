@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from app.domain.models import (
     IZRACUN_RAZLOGI,
     IZRACUN_RAZLOG_PRIORITET,
@@ -19,16 +22,17 @@ from app.services.izracun_service import (
     izracunaj_grupu_iz_paketa,
     izracunaj_godinu,
     izracunaj_grupu_id_iz_paketa,
+    potvrdi_odabir_cjenika,
 )
 from app.services.local_import_service import get_dashboard_data
 from app.services.paket_service import get_veze_overview
-from app.services.izracun_service import potvrdi_odabir_cjenika
 from app.storage.db import get_connection, init_db
 from app.storage.repo import (
     get_cjenik_verzija,
     get_izracun_za_grupu,
     insert_grupa_prodana,
     insert_nadmetanje_log,
+    list_izracun_dogadaji,
 )
 
 IMPORT = Path(__file__).resolve().parents[1] / "import_file"
@@ -117,6 +121,42 @@ def test_izracun_iz_paketa_zahtijeva_potvrdjenu_vezu_i_koristi_stavke(tmp_path):
     assert result["stavke"][0]["cijena_ps"] == 10.0
     assert result["stavke"][0]["vrijednost"] == 20.0
     assert result["stavke"][0]["razlog"] == "izvor=classless"
+    overview = get_veze_overview(str(data_dir), int(nad_id))
+    detail = overview["izracuni"][int(grupa_id)]
+    assert detail["cjenik"]["naziv"] == "x"
+    assert detail["cjenik"]["datum_primjene"] == "2026-01-01"
+    assert detail["stavke"][0]["izvor_paket"]["izvorni_tekst"] == "x"
+    assert detail["stavke"][0]["cjenik_stavka"]["sifra"] == "01"
+    assert detail["dogadaji"][0]["vrsta"] == "izracun"
+    assert detail["dogadaji"][0]["podaci"]["novo"]["stavke"][0]["vrijednost"] == 20.0
+    assert detail["dogadaji"][0]["cjenik"]["datum_primjene"] == "2026-01-01"
+    assert detail["dogadaji"][0]["podaci"]["novo"]["stavke"][0]["cjenik_stavka"]["sifra"] == "01"
+
+
+def test_pregled_grupe_prikazuje_razradu_i_trag_izracuna(tmp_path):
+    data_dir = tmp_path / "data"
+    db = init_db(data_dir)
+    conn = get_connection(db)
+    try:
+        nad_id, grupa_id = _nova_grupa(conn, 75)
+        _aktivni_cjenik(conn, [("001", "01", "03", "A", 10.0)])
+        _povezan_paket(conn, nad_id, grupa_id, [("BUKVA", "TRUPCI F-I", "A", 2.0)])
+        conn.commit()
+    finally:
+        conn.close()
+    izracunaj_grupu_id_iz_paketa(str(data_dir), grupa_id)
+
+    from app.web.routes import router
+
+    app = FastAPI()
+    app.state.data_dir = str(data_dir)
+    app.include_router(router)
+    response = TestClient(app).get(f"/nadmetanja/{nad_id}/paketi")
+
+    assert response.status_code == 200
+    assert "Razrada izračuna" in response.text
+    assert "2.000 × 10.00 = 20.00 EUR" in response.text
+    assert "Trag izračuna" in response.text
 
 
 def test_izracun_iz_paketa_bez_veze_je_nema_para(tmp_path):
@@ -267,10 +307,14 @@ def test_idempotentnost_izracuna_iz_paketa(tmp_path):
     try:
         rez = conn.execute("SELECT COUNT(*) FROM izracun_rezultat").fetchone()[0]
         stavke = conn.execute("SELECT COUNT(*) FROM izracun_stavka").fetchone()[0]
+        dogadaji = list_izracun_dogadaji(conn, int(grupa_id))
     finally:
         conn.close()
     assert rez == 1
     assert stavke == 1
+    assert [d["vrsta"] for d in reversed(dogadaji)] == ["izracun", "preracun"]
+    assert dogadaji[0]["podaci"]["prethodno"]["vrijednost_ps"] == 100.0
+    assert dogadaji[0]["podaci"]["novo"]["stavke"][0]["cjenik_stavka_sifra"] == "001"
 
 
 def test_rucni_iznos_se_ne_prepisuje_bez_potvrde(tmp_path):
@@ -980,3 +1024,58 @@ def test_migracija_ocisti_neuskladjena_polja_po_statusu(tmp_path):
     assert izracunata["status"] == "izracunato"
     assert izracunata["razlog"] is None
     assert izracunata["razlozi_json"] is None
+
+
+def test_migracija_traga_zabiljezi_postojeci_izracun_jednom(tmp_path):
+    data_dir = tmp_path / "data"
+    db = init_db(data_dir)
+    conn = get_connection(db)
+    try:
+        _, grupa_id = _nova_grupa(conn, 74)
+        conn.execute(
+            "INSERT INTO izracun_rezultat(grupa_id,status,razlog,vrijednost_ps,izracunato_at) VALUES(?,'izracunato',NULL,12.5,'2026-01-01T10:00:00')",
+            (grupa_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(data_dir)
+    init_db(data_dir)
+    conn = get_connection(db)
+    try:
+        dogadaji = list_izracun_dogadaji(conn, grupa_id)
+    finally:
+        conn.close()
+
+    assert len(dogadaji) == 1
+    assert dogadaji[0]["vrsta"] == "migracija"
+    assert dogadaji[0]["podaci"]["novo"]["vrijednost_ps"] == 12.5
+
+
+def test_iznimka_izracuna_se_zabiljezi_i_ponovno_baci(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    db = init_db(data_dir)
+    conn = get_connection(db)
+    try:
+        _nova_grupa(conn, 76)
+        conn.commit()
+        grupa_id = int(conn.execute("SELECT id FROM grupe_prodane").fetchone()["id"])
+    finally:
+        conn.close()
+
+    def fail_calculation(*args, **kwargs):
+        raise RuntimeError("test calculation failure")
+
+    monkeypatch.setattr("app.services.izracun_service.izracunaj_grupu", fail_calculation)
+    with pytest.raises(RuntimeError, match="test calculation failure"):
+        izracunaj_godinu(str(data_dir), 2026)
+
+    conn = get_connection(db)
+    try:
+        dogadaji = list_izracun_dogadaji(conn, grupa_id)
+    finally:
+        conn.close()
+    assert len(dogadaji) == 1
+    assert dogadaji[0]["vrsta"] == "greska"
+    assert dogadaji[0]["podaci"]["greska"]["poruka"] == "test calculation failure"

@@ -143,19 +143,28 @@
               </div>
               {% if iz.automatski_razlog %}<div class="muted">automatski: {{ iz.automatski_razlog }}</div>{% endif %}
             {% endif %}
-            {% if iz and iz.status == 'nije_izracunato' and iz.stavke %}
+            {% if iz and iz.stavke %}
               <details style="margin-top:4px;">
-                <summary>Stavke ({{ iz.stavke|length }})</summary>
+                <summary>Razrada izračuna</summary>
+                {% if iz.cjenik %}
+                <p class="muted">Cjenik: {{ iz.cjenik.naziv }} — vrijedi od {{ iz.cjenik.datum_primjene }}.</p>
+                {% endif %}
                 <table style="width:auto; min-width:420px;">
-                  <thead><tr><th>RB</th><th>Status</th><th>Razlog</th><th class="num">Količina</th><th class="num">Cijena</th><th class="num">Vrijednost</th></tr></thead>
+                  <thead><tr><th>RB / izvorni redak</th><th>Cjenovna stavka</th><th>Formula</th><th>Status / razlog</th></tr></thead>
                   <tbody>
                     {% for s in iz.stavke %}
                     <tr>
-                      <td>{{ s.rb }}</td><td>{{ s.status }}</td><td>{{ s.razlog or '' }}</td>
-                      <td class="num">{{ s.kolicina_m3 if s.kolicina_m3 is not none else '-' }}</td>
-                      <td class="num">{{ s.cijena_ps if s.cijena_ps is not none else '-' }}</td>
-                      <td class="num">
-                        {{ s.vrijednost if s.vrijednost is not none else '-' }}
+                      <td>{{ s.rb }}{% if s.izvor_paket and s.izvor_paket.izvorni_tekst %}<div class="muted">{{ s.izvor_paket.izvorni_tekst }}</div>{% endif %}</td>
+                      <td>
+                        {% if s.cjenik_stavka %}
+                          {{ s.cjenik_stavka.sifra }} — {{ s.cjenik_stavka.vrsta }} / {{ s.cjenik_stavka.sortiment }} / {{ s.cjenik_stavka.razred or 'bez razreda' }}
+                          <div class="muted">{{ '%.2f'|format(s.cjenik_stavka.cijena) }} EUR/jedinica · {{ s.razlog or '' }}</div>
+                        {% else %}-{% endif %}
+                      </td>
+                      <td>
+                        {% if s.kolicina_m3 is not none and s.cijena_ps is not none and s.vrijednost is not none %}
+                          {{ '%.3f'|format(s.kolicina_m3) }} × {{ '%.2f'|format(s.cijena_ps) }} = {{ '%.2f'|format(s.vrijednost) }} EUR
+                        {% else %}-{% endif %}
                         {% if s.status in ['konflikt', 'nerijeseno'] and s.paket_stavka_id and s.cjenik_opcije %}
                         <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/odluka-cijene" style="min-width:320px; margin-top:6px;">
                           <input type="hidden" name="godina" value="{{ selected_year }}">
@@ -176,10 +185,47 @@
                         </form>
                         {% endif %}
                       </td>
+                      <td><span class="pill">{{ s.status }}</span><div>{{ s.razlog or '' }}</div></td>
                     </tr>
                     {% endfor %}
                   </tbody>
                 </table>
+              </details>
+            {% endif %}
+            {% if iz and iz.dogadaji %}
+              <details style="margin-top:4px;">
+                <summary>Trag izračuna</summary>
+                <ol>
+                  {% for d in iz.dogadaji %}
+                  {% set novo = d.podaci.novo or {} %}
+                  <li>
+                    <strong>{{ d.vrsta }}</strong> — {{ d.dogodilo_at }}:
+                    {{ novo.status or '-' }}
+                    {% if novo.vrijednost_ps is not none %}, {{ '%.2f'|format(novo.vrijednost_ps) }} EUR{% endif %}
+                    {% if novo.razlog %}, razlog: {{ novo.razlog }}{% endif %}
+                    {% if d.podaci.greska %}, pogreška: {{ d.podaci.greska.poruka }}{% endif %}
+                    {% if d.cjenik %}<div class="muted">Cjenik: {{ d.cjenik.naziv }} — vrijedi od {{ d.cjenik.datum_primjene }}</div>{% endif %}
+                    {% if novo.stavke %}
+                    <details>
+                      <summary>Stavke u ovom događaju</summary>
+                      <ul>
+                        {% for stavka in novo.stavke %}
+                        <li>
+                          RB {{ stavka.rb }}: {{ stavka.status }} —
+                          {% if stavka.kolicina_m3 is not none and stavka.cijena_ps is not none and stavka.vrijednost is not none %}
+                            {{ stavka.kolicina_m3 }} × {{ stavka.cijena_ps }} = {{ stavka.vrijednost }} EUR
+                          {% else %}{{ stavka.razlog or '-' }}{% endif %}
+                          {% if stavka.cjenik_stavka %}
+                            ({{ stavka.cjenik_stavka.sifra }} — {{ stavka.cjenik_stavka.vrsta }}/{{ stavka.cjenik_stavka.sortiment }}/{{ stavka.cjenik_stavka.razred or 'bez razreda' }}, {{ '%.2f'|format(stavka.cjenik_stavka.cijena) }} EUR/jedinica)
+                          {% elif stavka.cjenik_stavka_sifra %} (cjenik {{ stavka.cjenik_stavka_sifra }}){% endif %}
+                        </li>
+                        {% endfor %}
+                      </ul>
+                    </details>
+                    {% endif %}
+                  </li>
+                  {% endfor %}
+                </ol>
               </details>
             {% endif %}
           </td>

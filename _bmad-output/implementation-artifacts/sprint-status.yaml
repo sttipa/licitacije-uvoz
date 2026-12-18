@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 12-09-2026 14:30
-last_updated: 12-18-2026 21:25
+last_updated: 12-18-2026 21:59
 project: BMAD
 project_key: NOKEY
 tracking_system: file-system
@@ -53,7 +53,7 @@ development_status:
   3-2-izračun-vrijednosti-po-retku-i-po-grupi: backlog
   3-3-statusi-i-razlozi-neizračuna: done
   3-4-rješavanje-konflikata-i-neriješenih-vrsta: done
-  3-5-trag-izračuna-i-pregled-razrade: backlog
+  3-5-trag-izračuna-i-pregled-razrade: done
   3-6-ručna-korekcija-i-siguran-preračun: backlog
   epic-3-retrospective: optional
 

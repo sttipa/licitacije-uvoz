@@ -20,6 +20,7 @@ from app.storage.repo import (
     get_paket,
     get_potvrdena_veza_za_grupu,
     get_potvrdena_veza_za_paket,
+    list_izracun_dogadaji,
     list_paket_grupa_veze,
     list_paket_stavke,
     list_paketi,
@@ -422,11 +423,18 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
                     izracun["razlozi"] = parse_izracun_razlozi(izracun.get("razlozi_json"))
                     izracun["stavke"] = [
                         dict(s) for s in conn.execute(
-                            "SELECT rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps, vrijednost, status, razlog "
+                            "SELECT rb, vrsta_drva, kds, razred, kolicina_m3, cijena_ps, vrijednost, status, razlog, cjenik_stavka_sifra "
                             "FROM izracun_stavka WHERE rezultat_id=? ORDER BY rb",
                             (int(izracun["id"]),),
                         ).fetchall()
                     ]
+                    izracun["cjenik"] = (
+                        dict(conn.execute(
+                            "SELECT id, naziv, datum_primjene FROM cjenik_verzija WHERE id=?",
+                            (int(izracun["cjenik_verzija_id"]),),
+                        ).fetchone())
+                        if izracun.get("cjenik_verzija_id") else None
+                    )
                     paket_stavke = (
                         list_paket_stavke(conn, int(veza["paket_id"])) if veza else []
                     )
@@ -434,9 +442,28 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
                         int(s["redni_broj"]): s for s in paket_stavke
                     }
                     for stavka in izracun["stavke"]:
+                        paket_stavka = paket_stavke_po_rb.get(int(stavka["rb"]))
+                        stavka["izvor_paket"] = paket_stavka
+                        if (
+                            izracun.get("cjenik_verzija_id")
+                            and stavka.get("cjenik_stavka_sifra")
+                        ):
+                            cijena = conn.execute(
+                                """
+                                SELECT id, sifra, vrsta, sortiment, razred, cijena
+                                FROM cjenik_stavka
+                                WHERE verzija_id=? AND sifra=?
+                                """,
+                                (
+                                    int(izracun["cjenik_verzija_id"]),
+                                    str(stavka["cjenik_stavka_sifra"]),
+                                ),
+                            ).fetchone()
+                            stavka["cjenik_stavka"] = dict(cijena) if cijena else None
+                        else:
+                            stavka["cjenik_stavka"] = None
                         if stavka["status"] not in {"konflikt", "nerijeseno"}:
                             continue
-                        paket_stavka = paket_stavke_po_rb.get(int(stavka["rb"]))
                         if not paket_stavka:
                             continue
                         stavka["paket_stavka_id"] = int(paket_stavka["id"])
@@ -472,9 +499,35 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
                         stavka["odabrana_cjenik_stavka_id"] = (
                             int(selected["cjenik_stavka_id"]) if selected else None
                         )
+                    izracun["dogadaji"] = list_izracun_dogadaji(conn, int(g["id"]))
+                    for dogadaj in izracun["dogadaji"]:
+                        novo = dogadaj["podaci"].get("novo") or {}
+                        verzija_id = novo.get("cjenik_verzija_id")
+                        if verzija_id:
+                            cjenik_dogadaja = conn.execute(
+                                "SELECT id, naziv, datum_primjene FROM cjenik_verzija WHERE id=?",
+                                (int(verzija_id),),
+                            ).fetchone()
+                            dogadaj["cjenik"] = dict(cjenik_dogadaja) if cjenik_dogadaja else None
+                        else:
+                            dogadaj["cjenik"] = None
+                        for stavka in novo.get("stavke") or []:
+                            sifra = stavka.get("cjenik_stavka_sifra")
+                            if not verzija_id or not sifra:
+                                continue
+                            cijena = conn.execute(
+                                """
+                                SELECT sifra, vrsta, sortiment, razred, cijena
+                                FROM cjenik_stavka WHERE verzija_id=? AND sifra=?
+                                """,
+                                (int(verzija_id), str(sifra)),
+                            ).fetchone()
+                            stavka["cjenik_stavka"] = dict(cijena) if cijena else None
                 izracuni[int(g["id"])] = izracun
-            except Exception:
-                izracuni[int(g["id"])] = None
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Neuspjelo učitavanje razrade i traga izračuna za grupu {g['id']}."
+                ) from exc
         status_counts = {status: 0 for status in IZRACUN_STATUSES}
         razlog_counts = {kod: 0 for kod in IZRACUN_RAZLOGI}
         for izracun in izracuni.values():
