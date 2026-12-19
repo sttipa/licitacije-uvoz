@@ -369,8 +369,9 @@ def get_dashboard_data(
     *,
     sumarija: str | None = None,
     kupac: str | None = None,
+    samo_neizracunate: bool = False,
 ) -> dict[str, Any]:
-    from app.services.dashboard_service import build_dashboard
+    from app.services.dashboard_service import build_dashboard, grupa_je_obradena
     from app.storage.repo import list_filter_options, list_neprodane_filtered, list_odustale_grupe, list_prodane_filtered
 
     db_path = init_db(data_dir)
@@ -378,6 +379,8 @@ def get_dashboard_data(
     try:
         year = int(godina) if godina is not None else __import__("datetime").datetime.now().year
         prodano = list_prodane_filtered(conn, year, sumarija=sumarija or None, kupac=kupac or None)
+        if samo_neizracunate:
+            prodano = [row for row in prodano if not grupa_je_obradena(row)]
         # neprodano ne filtriramo po kupcu (nema kupca), samo sumarija
         neprodano = list_neprodane_filtered(conn, year, sumarija=sumarija or None) + _as_neprodano(
             list_odustale_grupe(conn, year, sumarija=sumarija or None)

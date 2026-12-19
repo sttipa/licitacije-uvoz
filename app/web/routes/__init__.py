@@ -126,6 +126,7 @@ def _render_grupe(
     tab: str = "prodano",
     sumarija: str = "",
     kupac: str = "",
+    samo_neizracunate: bool = False,
 ):
     selected_year = godina or datetime.now().year
     data = get_dashboard_data(
@@ -133,6 +134,7 @@ def _render_grupe(
         godina=selected_year,
         sumarija=sumarija or None,
         kupac=kupac or None,
+        samo_neizracunate=samo_neizracunate,
     )
     years = _years(request, selected_year)
     return templates.TemplateResponse(
@@ -144,7 +146,7 @@ def _render_grupe(
             "logs": [],
             "prodano": data["prodano"],
             "neprodano": data["neprodano"],
-            "tab": tab if tab in {"prodano", "neprodano"} else "prodano",
+            "tab": "prodano" if samo_neizracunate else (tab if tab in {"prodano", "neprodano"} else "prodano"),
             "active_page": "grupe",
             "import_result": None,
             "source_dir": "",
@@ -153,6 +155,7 @@ def _render_grupe(
             "filters": data["filters"],
             "options": data["options"],
             "dashboard": data["dashboard"],
+            "samo_neizracunate": samo_neizracunate,
         },
     )
 
@@ -208,8 +211,16 @@ def grupe_page(
     tab: str = "prodano",
     sumarija: str = "",
     kupac: str = "",
+    neizracunate: str | None = None,
 ):
-    return _render_grupe(request, godina=godina, tab=tab, sumarija=sumarija, kupac=kupac)
+    return _render_grupe(
+        request,
+        godina=godina,
+        tab=tab,
+        sumarija=sumarija,
+        kupac=kupac,
+        samo_neizracunate=str(neizracunate).lower() in {"1", "da", "true"},
+    )
 
 
 @router.get("/dashboard", response_class=HTMLResponse)

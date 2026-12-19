@@ -10,37 +10,49 @@ def _num(v):
 def _r2(v):
     return round(v + 1e-12, 2)
 
+
+def grupa_je_obradena(row: dict[str, Any]) -> bool:
+    return (
+        row.get('izracun_status') in ('izracunato', 'rucno')
+        and row.get('vrijednost_ps_izracun') is not None
+    )
+
+
 def build_dashboard(prodano: list[dict[str, Any]], neprodano: list[dict[str, Any]]) -> dict[str, Any]:
     # totals (prodano) - pondered % = (sum izlicitirano / sum pocetna - 1)*100
     sum_kol = sum(_num(r.get('kolicina_m3')) for r in prodano)
     sum_poc = sum(_num(r.get('pocetna_eur')) for r in prodano)
     sum_izl = sum(_num(r.get('izlicitirano_eur')) for r in prodano)
     sum_ps = sum(_num(r.get('franko_sumska_cesta_ukupno')) for r in prodano)
-    vrijednosti_izracunane = [
-        r for r in prodano
-        if r.get('izracun_status') in ('izracunato', 'rucno')
-        and r.get('vrijednost_ps_izracun') is not None
-    ]
+    vrijednosti_izracunane = [r for r in prodano if grupa_je_obradena(r)]
     sum_vrijednost = sum(_num(r.get('vrijednost_ps_izracun')) for r in vrijednosti_izracunane)
     count_vrijednost = len(vrijednosti_izracunane)
+    grupe_s_izlicitiranim = [
+        r for r in vrijednosti_izracunane if r.get('izlicitirano_eur') is not None
+    ]
+    sum_placeno_vise = sum(
+        _num(r.get('izlicitirano_eur')) - _num(r.get('vrijednost_ps_izracun'))
+        for r in grupe_s_izlicitiranim
+    )
     pondered_pct = ((sum_izl / sum_poc - 1) * 100) if sum_poc else None
 
     status_counts = {status: 0 for status in IZRACUN_STATUSES}
     razlog_counts = {kod: 0 for kod in IZRACUN_RAZLOGI}
     for r in prodano:
         status = r.get('izracun_status')
-        if status in status_counts:
+        if grupa_je_obradena(r):
             status_counts[status] += 1
-        elif status:
+        else:
             status_counts['nije_izracunato'] += 1
-            status = 'nije_izracunato'
-        if status == 'nije_izracunato':
-            kod = r.get('izracun_razlog')
-            if kod in razlog_counts:
-                razlog_counts[kod] += 1
-            elif kod:
-                razlog_counts['greska'] += 1
+            if status == 'nije_izracunato':
+                kod = r.get('izracun_razlog')
+                if kod in razlog_counts:
+                    razlog_counts[kod] += 1
+                elif kod:
+                    razlog_counts['greska'] += 1
 
+    ukupno_grupa = len(prodano)
+    izostavljeno_grupa = ukupno_grupa - count_vrijednost
     totals = {
         'kolicina_m3': _r2(sum_kol),
         'pocetna_eur': _r2(sum_poc),
@@ -48,10 +60,12 @@ def build_dashboard(prodano: list[dict[str, Any]], neprodano: list[dict[str, Any
         'pondered_pct': round(pondered_pct, 4) if pondered_pct is not None else None,
         'vrijednost_ps': _r2(sum_ps),
         'vrijednost_ps_izracun': _r2(sum_vrijednost) if count_vrijednost else None,
-        'placeno_vise': _r2(sum_izl - sum_vrijednost) if count_vrijednost else None,
+        'placeno_vise': _r2(sum_placeno_vise) if grupe_s_izlicitiranim else None,
+        'placeno_vise_grupa': len(grupe_s_izlicitiranim),
         'izracunato_grupa': count_vrijednost,
-        'nije_izracunato_grupa': status_counts['nije_izracunato'],
-        'ukupno_grupa': len(prodano),
+        'nije_izracunato_grupa': izostavljeno_grupa,
+        'ukupno_grupa': ukupno_grupa,
+        'pokrivenost_pct': round(count_vrijednost / ukupno_grupa * 100, 2) if ukupno_grupa else None,
         'razlika_lic_ps': _r2(sum_izl - sum_ps),
     }
 

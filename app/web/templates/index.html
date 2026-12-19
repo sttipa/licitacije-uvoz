@@ -279,10 +279,16 @@
         </select>
       </div>
       <input type="hidden" name="tab" value="{{ tab }}">
+      {% if samo_neizracunate %}<input type="hidden" name="neizracunate" value="1">{% endif %}
       <div><button type="submit">Filtriraj</button></div>
       <div><a class="tab" href="/grupe?godina={{ selected_year }}&tab={{ tab }}">Očisti filtere</a></div>
     </form>
 
+    {% if samo_neizracunate %}
+    <p class="warn">Prikazane su samo neobrađene Grupe. Njihov iznos na p.s. nije uključen u izračunatu Vrijednost na p.s. · <a href="/grupe?godina={{ selected_year }}">Prikaži sve Grupe</a></p>
+    {% endif %}
+
+    {% if not samo_neizracunate %}
     <div class="kpi">
       <div class="box"><div class="label">Količina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
       <div class="box"><div class="label">Početno EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
@@ -290,6 +296,7 @@
       <div class="box"><div class="label">Prosjek iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
       <div class="box"><div class="label">Vrijednost na p.s. EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
     </div>
+    {% endif %}
 
     <div class="tabs">
       <a class="tab {% if tab == 'prodano' %}active{% endif %}" href="/grupe?godina={{ selected_year }}&tab=prodano&sumarija={{ filters.sumarija }}&kupac={{ filters.kupac }}">Prodano ({{ prodano|length }})</a>
@@ -306,6 +313,7 @@
             <th class="num">Količina m3</th><th class="num">Početna EUR</th><th class="num">Početna EUR/m3</th><th class="num">% iznad</th>
             <th class="num">Izlicitirano EUR</th><th class="num">Izlicitirano EUR/m3</th><th>Kupac</th><th>OIB</th>
             <th class="num">Vrijednost na p.s. EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th><th>Odustajanje</th>
+            {% if samo_neizracunate %}<th>Izračun / razlog / radnja</th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -350,6 +358,18 @@
                 <button type="submit" class="danger" title="Kupac je odustao; linija prelazi u neprodano">Odustao</button>
               </form>
             </td>
+            {% if samo_neizracunate %}
+            <td>
+              <strong>{{ g.izracun_status or 'nije pokrenuto' }}</strong>
+              {% if g.izracun_razlog %}<div>{{ g.izracun_razlog }}</div>
+              {% elif not g.izracun_status %}<div>Izračun nije pokrenut.</div>
+              {% else %}<div>Nema uporabljivog iznosa.</div>{% endif %}
+              {% if g.izracun_razlozi %}
+              <ul>{% for razlog in g.izracun_razlozi %}<li>{{ razlog.kod }}{% if razlog.opis %}: {{ razlog.opis }}{% endif %}</li>{% endfor %}</ul>
+              {% endif %}
+              <a href="/nadmetanja/{{ g.nadmetanje_id }}/paketi?godina={{ selected_year }}">Otvori Grupu za rješavanje</a>
+            </td>
+            {% endif %}
           </tr>
           {% endfor %}
         </tbody>
@@ -401,7 +421,7 @@
   {% elif active_page == 'dashboard' %}
   <div class="card">
     <h2 style="margin-top:0">Dashboard / Pivot ({{ selected_year }})</h2>
-    <p class="muted">Sume i prosjek (ponderirani) reagiraju na filtere. "Vrijednost na p.s." se upisuje ručno; "EUR/m3 na p.s." se računa automatski.</p>
+    <p class="muted">Sume i prosjek (ponderirani) reagiraju na filtere. Vrijednost na p.s. zbraja samo obrađene Grupe; neizračunate Grupe ostaju izvan tog iznosa.</p>
     {% if izracun_poruka %}<p class="ok"><strong>{{ izracun_poruka }}</strong></p>{% endif %}
     <form method="get" action="/dashboard" class="row">
       <div>
@@ -431,14 +451,30 @@
     <div class="kpi">
       <div class="box"><div class="label">Količina (m3)</div><div class="value">{{ "%.2f"|format(dashboard.totals.kolicina_m3) }}</div></div>
       <div class="box"><div class="label">Početno EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.pocetna_eur) }}</div></div>
-      <div class="box"><div class="label">Izlicitirano EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
+      <div class="box"><div class="label">Izlicitirano EUR (sve prodane Grupe)</div><div class="value">{{ "%.2f"|format(dashboard.totals.izlicitirano_eur) }}</div></div>
       <div class="box"><div class="label">Prosjek iznad početne % (ponderirano)</div><div class="value">{% if dashboard.totals.pondered_pct is not none %}{{ "%.2f"|format(dashboard.totals.pondered_pct) }} %{% else %}-{% endif %}</div></div>
-      <div class="box"><div class="label">Vrijednost na p.s. EUR (rucni unos)</div><div class="value">{{ "%.2f"|format(dashboard.totals.vrijednost_ps) }}</div></div>
-      <div class="box"><div class="label">Vrijednost na p.s. EUR (izracun)</div><div class="value">{% if dashboard.totals.vrijednost_ps_izracun is not none %}{{ "%.2f"|format(dashboard.totals.vrijednost_ps_izracun) }}{% else %}-{% endif %}</div></div>
-      <div class="box"><div class="label">Placeno vise EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.placeno_vise) }}</div></div>
-      <div class="box"><div class="label">Pokrivenost izracuna</div><div class="value">{{ dashboard.totals.izracunato_grupa }}/{{ dashboard.totals.ukupno_grupa }}</div></div>
-      <div class="box"><div class="label">Razlika (lic. - p.s.) EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
+      <div class="box"><div class="label">Vrijednost na p.s. EUR (obrađene Grupe)</div><div class="value">{% if dashboard.totals.vrijednost_ps_izracun is not none %}{{ "%.2f"|format(dashboard.totals.vrijednost_ps_izracun) }}{% else %}—{% endif %}</div></div>
+      <div class="box">
+        <div class="label">Plaćeno više EUR (obrađene Grupe s podatkom o izlicitiranom iznosu)</div>
+        <div class="value">{% if dashboard.totals.placeno_vise is not none %}{{ "%.2f"|format(dashboard.totals.placeno_vise) }}{% else %}—{% endif %}</div>
+        <div class="label">Grupe uključene: {{ dashboard.totals.placeno_vise_grupa }}; neobrađene nisu uključene.</div>
+      </div>
+      <div class="box">
+        <div class="label">Pokrivenost izračuna (obrađene / prodane Grupe)</div>
+        <div class="value">{{ dashboard.totals.izracunato_grupa }}/{{ dashboard.totals.ukupno_grupa }}</div>
+        <div class="label">{% if dashboard.totals.pokrivenost_pct is not none %}{{ "%.2f"|format(dashboard.totals.pokrivenost_pct) }} %{% else %}Nema prodanih Grupa{% endif %}</div>
+      </div>
+      <div class="box">
+        <div class="label">Izostavljene / neizračunate Grupe</div>
+        <div class="value"><a href="/grupe?godina={{ selected_year }}&neizracunate=1&sumarija={{ filters.sumarija|urlencode }}&kupac={{ filters.kupac|urlencode }}">{{ dashboard.totals.nije_izracunato_grupa }}</a></div>
+        <div class="label">Nisu uključene u Vrijednost na p.s.</div>
+      </div>
+      <div class="box"><div class="label">Razlika prema starim ručnim unosima EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
     </div>
+
+    {% if dashboard.totals.ukupno_grupa == 0 %}
+    <div class="empty">Nema prodanih Grupa u odabranom opsegu. Pokrivenost je 0 / 0.</div>
+    {% endif %}
 
     <div style="margin-top:12px;">
       <h3>Pokrivenost izračuna po statusu i razlogu</h3>
@@ -448,7 +484,14 @@
           <thead><tr><th>Status</th><th class="num">Broj grupa</th></tr></thead>
           <tbody>
             {% for status, broj in dashboard.izracun_statusi.items() %}
-            <tr><td>{{ status }}</td><td class="num">{{ broj }}</td></tr>
+            <tr>
+              <td>{{ status }}</td>
+              <td class="num">
+                {% if status == 'nije_izracunato' %}
+                <a href="/grupe?godina={{ selected_year }}&neizracunate=1&sumarija={{ filters.sumarija|urlencode }}&kupac={{ filters.kupac|urlencode }}">{{ broj }}</a>
+                {% else %}{{ broj }}{% endif %}
+              </td>
+            </tr>
             {% endfor %}
           </tbody>
         </table>
@@ -473,11 +516,12 @@
   </div>
 
   <div class="card">
-    <h3>Pivot: Kupac (sume)</h3>
+    <h3>Pivot: Kupac (stari ručni unosi)</h3>
+    <p class="muted">Ovaj pivot prikazuje staru ručnu vrijednost po retku; novu obrađenu Vrijednost na p.s. prikazuju KPI-jevi iznad.</p>
     {% if dashboard.pivot_kupac %}
     <div class="table-wrap">
     <table>
-      <thead><tr><th>Kupac</th><th class="num">Količina m3</th><th class="num">Vrijednost na p.s. EUR</th><th class="num">Izlicitirano EUR</th><th class="num">Razlika (lic. - p.s.) EUR</th><th class="num">Razlika EUR/m3</th></tr></thead>
+      <thead><tr><th>Kupac</th><th class="num">Količina m3</th><th class="num">Stara ručna vrijednost na p.s. EUR</th><th class="num">Izlicitirano EUR</th><th class="num">Razlika prema starom ručnom unosu EUR</th><th class="num">Razlika EUR/m3</th></tr></thead>
       <tbody>
         {% for r in dashboard.pivot_kupac %}
         <tr>
