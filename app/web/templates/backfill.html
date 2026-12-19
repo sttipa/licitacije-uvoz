@@ -90,7 +90,26 @@
   {% if izvjestaj %}
   <div class="card">
     <h3 style="margin-top:0">Izvještaj #{{ izvjestaj.id }} — {{ izvjestaj.status }}</h3>
-    <p class="muted">Opseg: {{ izvjestaj.parametri.opseg }}{% if izvjestaj.nadmetanje_id %} (nadmetanje #{{ izvjestaj.nadmetanje_id }}){% endif %} · neprodane Grupe isključene: {{ izvjestaj.parametri.neprodano_izvan_opsega or 0 }} · početak {{ izvjestaj.zapoceto_at }} · trajanje {{ izvjestaj.trajanje_sekundi or 0 }} s</p>
+    <p class="muted">Opseg: {{ izvjestaj.parametri.opseg }}{% if izvjestaj.nadmetanje_id %} (nadmetanje #{{ izvjestaj.nadmetanje_id }}){% endif %} · neprodane Grupe isključene: {{ izvjestaj.parametri.neprodano_izvan_opsega or 0 }} · početak {{ izvjestaj.zapoceto_at }} · trajanje {{ izvjestaj.trajanje_sekundi or 0 }} s{% if izvjestaj.prekid_razlog %} · razlog prekida: {{ izvjestaj.prekid_razlog }}{% endif %}</p>
+    <div class="row" style="margin-top:10px;">
+      {% if izvjestaj.status == 'u_toku' %}
+      <form method="post" action="/backfill/{{ izvjestaj.id }}/zaustavi">
+        <button type="submit">Zatraži prekid</button>
+      </form>
+      {% endif %}
+      {% if izvjestaj.moze_nastaviti %}
+      <form method="post" action="/backfill/{{ izvjestaj.id }}/nastavi">
+        <input type="hidden" name="potvrdi" value="da">
+        <button type="submit">Nastavi preostale Grupe</button>
+      </form>
+      {% endif %}
+      {% if izvjestaj.moze_ponoviti %}
+      <form method="post" action="/backfill/{{ izvjestaj.id }}/ponovi">
+        <input type="hidden" name="potvrdi" value="da">
+        <button type="submit">Ponovi neuspjele Grupe</button>
+      </form>
+      {% endif %}
+    </div>
     <div class="kpi">
       <div class="box"><div class="label">Obrađeno Grupa</div><div class="value">{{ izvjestaj.obradeno_grupa }} / {{ izvjestaj.ukupno_grupa }}</div></div>
       <div class="box"><div class="label">Izračunato</div><div class="value ok">{{ izvjestaj.izracunato }}</div></div>
@@ -110,7 +129,7 @@
     <h3>Grupe</h3>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Nadm.</th><th>Grupa</th><th>Status</th><th class="num">Vrijednost EUR</th><th>Razlog</th></tr></thead>
+        <thead><tr><th>Nadm.</th><th>Grupa</th><th>Status</th><th class="num">Vrijednost EUR</th><th>Razlog</th><th>Ponovi</th></tr></thead>
         <tbody>
           {% for g in izvjestaj.grupe %}
           <tr>
@@ -119,6 +138,15 @@
             <td>{{ g.status }}</td>
             <td class="num">{% if g.vrijednost_ps is not none %}{{ '%.2f'|format(g.vrijednost_ps) }}{% endif %}</td>
             <td>{{ g.razlog or '' }}</td>
+            <td>
+              {% if g.status == 'greska' and izvjestaj.status != 'u_toku' %}
+              <form method="post" action="/backfill/{{ izvjestaj.id }}/ponovi">
+                <input type="hidden" name="potvrdi" value="da">
+                <input type="hidden" name="grupa_id" value="{{ g.grupa_id }}">
+                <button type="submit">Ponovi</button>
+              </form>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>

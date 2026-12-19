@@ -14,7 +14,11 @@ from app.services.backfill_service import (
     get_backfill_izvjestaj,
     get_backfill_preview,
     list_backfill_izvjestaji,
+    nastavi_backfill,
+    oznaci_nedovrsene_runove,
     pokreni_backfill,
+    ponovi_greske,
+    zaustavi_backfill,
 )
 from app.services.import_log_service import get_import_log
 from app.services.local_import_service import (
@@ -356,17 +360,110 @@ def backfill_pokreni(
         izvjestaj = pokreni_backfill(
             _data_dir(request), godina, nadmetanje_id=odabrani_nadmetanje, potvrdi=True
         )
+        poruka = (
+            f"Backfill #{izvjestaj['id']} je prekinut."
+            if izvjestaj["status"] == "prekinut"
+            else f"Backfill #{izvjestaj['id']} je završen."
+        )
         return _render_backfill(
             request,
             godina=godina,
             nadmetanje_id=odabrani_nadmetanje,
             izvjestaj=izvjestaj,
-            poruka=f"Backfill #{izvjestaj['id']} je završen.",
+            poruka=poruka,
         )
     except Exception as exc:
         return _render_backfill(
             request, godina=godina, nadmetanje_id=odabrani_nadmetanje, greska=str(exc)
         )
+
+
+@router.post("/backfill/{run_id}/zaustavi", response_class=HTMLResponse)
+def backfill_zaustavi(request: Request, run_id: int):
+    try:
+        zaustavi_backfill(_data_dir(request), run_id)
+        # Ako obrada nije aktivna u ovom procesu, run odmah postaje vidljiv kao prekinut.
+        oznaci_nedovrsene_runove(_data_dir(request))
+        izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+        poruka = f"Prekid backfilla #{run_id} je zatražen."
+        greska = None
+    except Exception as exc:
+        izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+        poruka = None
+        greska = str(exc)
+    return _render_backfill(
+        request,
+        godina=int(izvjestaj["godina"]) if izvjestaj else datetime.now().year,
+        nadmetanje_id=izvjestaj.get("nadmetanje_id") if izvjestaj else None,
+        izvjestaj=izvjestaj,
+        poruka=poruka,
+        greska=greska,
+    )
+
+
+@router.post("/backfill/{run_id}/nastavi", response_class=HTMLResponse)
+def backfill_nastavi(request: Request, run_id: int, potvrdi: str | None = Form(None)):
+    if potvrdi != "da":
+        izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+        return _render_backfill(
+            request,
+            godina=int(izvjestaj["godina"]) if izvjestaj else datetime.now().year,
+            nadmetanje_id=izvjestaj.get("nadmetanje_id") if izvjestaj else None,
+            izvjestaj=izvjestaj,
+            greska="Potvrdite nastavak backfilla.",
+        )
+    try:
+        izvjestaj = nastavi_backfill(_data_dir(request), run_id, potvrdi=True)
+        poruka = f"Backfill #{run_id} je nastavljen i završen."
+        greska = None
+    except Exception as exc:
+        izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+        poruka = None
+        greska = str(exc)
+    return _render_backfill(
+        request,
+        godina=int(izvjestaj["godina"]) if izvjestaj else datetime.now().year,
+        nadmetanje_id=izvjestaj.get("nadmetanje_id") if izvjestaj else None,
+        izvjestaj=izvjestaj,
+        poruka=poruka,
+        greska=greska,
+    )
+
+
+@router.post("/backfill/{run_id}/ponovi", response_class=HTMLResponse)
+def backfill_ponovi(
+    request: Request,
+    run_id: int,
+    grupa_id: int | None = Form(None),
+    potvrdi: str | None = Form(None),
+):
+    if potvrdi != "da":
+        izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+        return _render_backfill(
+            request,
+            godina=int(izvjestaj["godina"]) if izvjestaj else datetime.now().year,
+            nadmetanje_id=izvjestaj.get("nadmetanje_id") if izvjestaj else None,
+            izvjestaj=izvjestaj,
+            greska="Potvrdite ponovni pokušaj.",
+        )
+    try:
+        izvjestaj = ponovi_greske(
+            _data_dir(request), run_id, grupa_id=grupa_id, potvrdi=True
+        )
+        poruka = f"Ponovni pokušaj za run #{run_id} je završen."
+        greska = None
+    except Exception as exc:
+        izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+        poruka = None
+        greska = str(exc)
+    return _render_backfill(
+        request,
+        godina=int(izvjestaj["godina"]) if izvjestaj else datetime.now().year,
+        nadmetanje_id=izvjestaj.get("nadmetanje_id") if izvjestaj else None,
+        izvjestaj=izvjestaj,
+        poruka=poruka,
+        greska=greska,
+    )
 
 
 @router.get("/backfill/{run_id}", response_class=HTMLResponse)

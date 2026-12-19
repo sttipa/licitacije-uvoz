@@ -1069,11 +1069,12 @@ def insert_backfill_run(conn: sqlite3.Connection, record: dict[str, Any], *, com
     cur = conn.execute(
         """
         INSERT INTO backfill_run (
-            godina, opseg, nadmetanje_id, parametri_json, status, zapoceto_at,
-            zavrseno_at, ukupno_grupa, obradeno_grupa, izracunato, rucno,
-            nije_izracunato, preskoceno, broj_gresaka, ukupni_iznos, trajanje_sekundi
+            godina, opseg, nadmetanje_id, parametri_json, status, prekid_zatrazen,
+            prekid_razlog, zapoceto_at, zavrseno_at, ukupno_grupa, obradeno_grupa,
+            izracunato, rucno, nije_izracunato, preskoceno, broj_gresaka,
+            ukupni_iznos, trajanje_sekundi
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             int(record["godina"]),
@@ -1081,6 +1082,8 @@ def insert_backfill_run(conn: sqlite3.Connection, record: dict[str, Any], *, com
             record.get("nadmetanje_id"),
             record.get("parametri_json"),
             str(record.get("status", "u_toku")),
+            int(record.get("prekid_zatrazen", 0)),
+            record.get("prekid_razlog"),
             str(record["zapoceto_at"]),
             record.get("zavrseno_at"),
             int(record.get("ukupno_grupa", 0)),
@@ -1103,8 +1106,9 @@ def update_backfill_run(
     conn: sqlite3.Connection, run_id: int, updates: dict[str, Any], *, commit: bool = False
 ) -> None:
     dopusteno = {
-        "status", "zavrseno_at", "obradeno_grupa", "izracunato", "rucno",
-        "nije_izracunato", "preskoceno", "broj_gresaka", "ukupni_iznos", "trajanje_sekundi",
+        "status", "prekid_zatrazen", "prekid_razlog", "zavrseno_at",
+        "obradeno_grupa", "izracunato", "rucno", "nije_izracunato", "preskoceno",
+        "broj_gresaka", "ukupni_iznos", "trajanje_sekundi",
     }
     stavke = {k: v for k, v in updates.items() if k in dopusteno}
     if not stavke:
@@ -1165,6 +1169,27 @@ def get_backfill_run_grupa(
         (int(run_id), int(grupa_id)),
     ).fetchone()
     return dict(row) if row else None
+
+
+def update_backfill_run_grupa(
+    conn: sqlite3.Connection,
+    run_id: int,
+    grupa_id: int,
+    updates: dict[str, Any],
+    *,
+    commit: bool = False,
+) -> None:
+    dopusteno = {"status", "razlog", "vrijednost_ps", "dogodilo_at", "detalji_json"}
+    stavke = {k: v for k, v in updates.items() if k in dopusteno}
+    if not stavke:
+        return
+    sql = ", ".join(f"{k}=?" for k in stavke)
+    conn.execute(
+        f"UPDATE backfill_run_grupa SET {sql} WHERE run_id=? AND grupa_id=?",
+        (*stavke.values(), int(run_id), int(grupa_id)),
+    )
+    if commit:
+        conn.commit()
 
 
 def list_backfill_run_grupe(conn: sqlite3.Connection, run_id: int) -> list[dict[str, Any]]:

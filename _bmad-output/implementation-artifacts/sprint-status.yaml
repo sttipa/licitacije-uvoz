@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 12-09-2026 14:30
-last_updated: 12-19-2026 20:30
+last_updated: 12-19-2026 21:15
 project: BMAD
 project_key: NOKEY
 tracking_system: file-system
@@ -59,7 +59,7 @@ development_status:
 
   epic-4: in-progress
   4-1-pokretanje-backfilla-za-prodane-grupe-2026: review
-  4-2-prekid-nastavak-i-ponovno-pokretanje-bez-duplikata: backlog
+  4-2-prekid-nastavak-i-ponovno-pokretanje-bez-duplikata: review
   4-3-excel-regresijska-usporedba: backlog
   epic-4-retrospective: optional
 

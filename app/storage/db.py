@@ -227,6 +227,8 @@ CREATE TABLE IF NOT EXISTS backfill_run (
     nadmetanje_id INTEGER,
     parametri_json TEXT,
     status TEXT NOT NULL CHECK (status IN ('u_toku','zavrsen','prekinut')),
+    prekid_zatrazen INTEGER NOT NULL DEFAULT 0,
+    prekid_razlog TEXT,
     zapoceto_at TEXT NOT NULL,
     zavrseno_at TEXT,
     ukupno_grupa INTEGER NOT NULL DEFAULT 0,
@@ -673,6 +675,18 @@ def _migrate_izracun_odluka_stavka(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migrate_backfill_prekid(conn: sqlite3.Connection) -> None:
+    cols = _table_columns(conn, "backfill_run")
+    if not cols:
+        return
+    if "prekid_zatrazen" not in cols:
+        conn.execute(
+            "ALTER TABLE backfill_run ADD COLUMN prekid_zatrazen INTEGER NOT NULL DEFAULT 0"
+        )
+    if "prekid_razlog" not in cols:
+        conn.execute("ALTER TABLE backfill_run ADD COLUMN prekid_razlog TEXT")
+
+
 def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) -> Path:
     db_path = resolve_db_path(data_dir, db_name)
     conn = get_connection(db_path)
@@ -687,6 +701,7 @@ def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) 
         _migrate_izracun_diff_columns(conn)
         _migrate_izracun_razlozi_json(conn)
         _migrate_izracun_odluka_stavka(conn)
+        _migrate_backfill_prekid(conn)
         conn.commit()
     finally:
         conn.close()
