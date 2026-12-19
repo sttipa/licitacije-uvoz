@@ -58,6 +58,9 @@
     {% endif %}
     {% if activation %}
     <p class="ok"><strong>Aktivacija uspjesna.</strong> Verzija #{{ activation.verzija_id }} je aktivna od {{ activation.aktivirano_at }}.</p>
+    {% if activation.zastarjelo_grupa %}
+    <p class="warn">Broj izračuna označenih zastarjelima: {{ activation.zastarjelo_grupa }}. Potrebno je pokrenuti preračun tih grupa.</p>
+    {% endif %}
     {% endif %}
     {% if validation %}
     <div class="{% if validation.status == 'validirana' %}ok{% else %}err{% endif %}" style="margin-top:10px;">

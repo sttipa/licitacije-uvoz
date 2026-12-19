@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import getpass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -20,6 +21,8 @@ from app.services.izracun_service import (
     izracunaj_godinu,
     izracunaj_grupu_id_iz_paketa,
     potvrdi_odabir_cjenika,
+    postavi_rucnu_vrijednost,
+    ukloni_rucnu_vrijednost,
 )
 from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
 from app.services.paket_service import (
@@ -34,6 +37,7 @@ from app.services.paket_service import (
     rucno_povezi_paket_grupu,
     ucitaj_rekapitulaciju_za_paket,
 )
+from app.storage.db import get_connection, init_db
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -85,6 +89,7 @@ def _render_uvoz(
             "tab": tab if tab in {"prodano", "neprodano"} else "prodano",
             "active_page": "uvoz",
             "import_result": import_result,
+            "last_import": import_result,
             "source_dir": source_dir,
             "portal_check": portal_check,
             "summary": summary,
@@ -326,21 +331,21 @@ def dohvati_datum_otvaranja(
         info = fetch_datum_otvaranja_for_nadmetanje(conn, nadmetanje_id)
         from app.services.cjenik_service import odaberi_cjenik_za_datum
         odabir = odaberi_cjenik_za_datum(data_dir, str(info['datum_otvaranja'])[:10])
-        status = 'ok' if odabir['status'] == 'ok' else 'nema_cjenika_za_datum'
+        status = 'ok' if odabir is not None else 'nema_cjenika_za_datum'
         conn.execute('UPDATE nadmetanja SET cjenik_status=? WHERE id=?', (status, int(nadmetanje_id)))
         if old_datum and str(old_datum)[:10] != str(info['datum_otvaranja'])[:10]:
             conn.execute(
                 '''
                 UPDATE izracun_rezultat
-                SET status='zastarjelo', razlog='Datum otvaranja promijenjen; pokrenite preracun.'
+                SET zastarjelo=1, zastarjelo_razlog='Datum otvaranja promijenjen; pokrenite preracun.'
                 WHERE grupa_id IN (SELECT id FROM grupe_prodane WHERE nadmetanje_id=?)
-                  AND status='izracunato'
+                  AND status IN ('izracunato','rucno')
                 ''',
                 (int(nadmetanje_id),),
             )
         conn.commit()
         info['cjenik_status'] = status
-        info['cjenik'] = odabir.get('verzija')
+        info['cjenik'] = odabir
     except Exception as exc:
         conn.rollback()
         error = str(exc)
@@ -473,13 +478,24 @@ def paketi_izracunaj(
     grupa_id: int = Form(...),
     godina: int = Form(...),
     potvrdi_prepis_rucnog: str | None = Form(None),
+    potvrdi_preracun: str | None = Form(None),
 ):
     poruka = greska = None
     try:
+        potvrda = potvrdi_prepis_rucnog == "da" or potvrdi_preracun == "da"
         res = izracunaj_grupu_id_iz_paketa(
-            _data_dir(request), int(grupa_id), force_rucno=potvrdi_prepis_rucnog == "da"
+            _data_dir(request),
+            int(grupa_id),
+            force_rucno=potvrdi_prepis_rucnog == "da",
+            potvrdi_zastarjelo=potvrda,
         )
-        if res["status"] == "izracunato":
+        if res.get("preskoceno_zastarjelo"):
+            razlog = f" ({res['zastarjelo_razlog']})" if res.get("zastarjelo_razlog") else ""
+            greska = (
+                f"Grupa {grupa_id}: ulaz je zastario{razlog}. Označite potvrdu preračuna; "
+                "ručni iznos nije prepisan."
+            )
+        elif res["status"] == "izracunato":
             poruka = f"Grupa {grupa_id} izracunata: {res['vrijednost_ps']:.2f} EUR."
         elif res.get("preskoceno_rucno"):
             greska = (
@@ -499,6 +515,64 @@ def paketi_izracunaj(
             )
     except Exception as exc:
         greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/rucna-vrijednost")
+def paketi_rucna_vrijednost(
+    request: Request,
+    nadmetanje_id: int,
+    grupa_id: int = Form(...),
+    godina: int = Form(...),
+    vrijednost_ps: str | None = Form(None),
+    razlog: str | None = Form(None),
+):
+    poruka = greska = None
+    try:
+        res = postavi_rucnu_vrijednost(
+            _data_dir(request),
+            int(grupa_id),
+            vrijednost_ps=vrijednost_ps,
+            razlog=razlog or "",
+            potvrdio=getpass.getuser(),
+        )
+        poruka = (
+            f"Grupa {grupa_id}: ručni iznos {res['vrijednost_ps']:.2f} EUR spremljen "
+            f"({res['rucno_potvrdio']}, {res['rucno_potvrdeno_at']})."
+        )
+    except Exception as exc:
+        greska = str(exc)
+    return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
+
+
+@router.post("/nadmetanja/{nadmetanje_id}/paketi/ukloni-rucnu")
+def paketi_ukloni_rucnu(
+    request: Request,
+    nadmetanje_id: int,
+    grupa_id: int = Form(...),
+    godina: int = Form(...),
+    potvrdi_povratak: str | None = Form(None),
+):
+    poruka = greska = None
+    if potvrdi_povratak != "da":
+        greska = "Potvrdite povratak na automatski izračun."
+    else:
+        try:
+            res = ukloni_rucnu_vrijednost(
+                _data_dir(request), int(grupa_id), potvrdio=getpass.getuser()
+            )
+            if res["status"] == "izracunato":
+                poruka = (
+                    f"Grupa {grupa_id}: ručna korekcija uklonjena, "
+                    f"izračunato {res['vrijednost_ps']:.2f} EUR."
+                )
+            else:
+                poruka = (
+                    f"Grupa {grupa_id}: ručna korekcija uklonjena; status {res['status']} "
+                    f"({res.get('razlog') or 'bez razloga'})."
+                )
+        except Exception as exc:
+            greska = str(exc)
     return _render_paketi_veze(request, nadmetanje_id, godina=godina, poruka=poruka, greska=greska)
 
 
@@ -536,11 +610,23 @@ def paketi_odluka_cijene(
 
 
 @router.post("/nadmetanja/{nadmetanje_id}/paketi/ucitaj-rekapitulaciju")
-def paketi_ucitaj_rekapitulaciju(request: Request, nadmetanje_id: int, paket_id: int = Form(...), godina: int = Form(...)):
+def paketi_ucitaj_rekapitulaciju(
+    request: Request,
+    nadmetanje_id: int,
+    paket_id: int = Form(...),
+    godina: int = Form(...),
+    confirm_overwrite: bool = Form(False),
+):
     poruka = greska = None
     try:
-        res = ucitaj_rekapitulaciju_za_paket(_data_dir(request), int(paket_id))
+        res = ucitaj_rekapitulaciju_za_paket(
+            _data_dir(request),
+            int(paket_id),
+            confirm_overwrite=confirm_overwrite,
+        )
         poruka = f"Rekapitulacija ucitana ({res['broj_stavki']} stavki, {res.get('ukupna_kolicina_m3') or 0:.2f} m3): {Path(res['datoteka']).name}."
+        if res.get("izvorni_zbroj_m3") is not None:
+            poruka += f" Izvorni zbroj: {res['izvorni_zbroj_m3']:.2f} m3."
         if res.get('upozorenja'):
             poruka += " Upozorenja: " + " | ".join(res['upozorenja'])
     except Exception as exc:

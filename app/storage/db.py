@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS paketi (
     preuzet_at TEXT,
     napomena TEXT,
     kolicina_m3 REAL,
+    rekap_izvorni_zbroj_m3 REAL,
+    rekap_upozorenja_json TEXT,
     UNIQUE (nadmetanje_id, naziv, izvor)
 );
 """
@@ -132,6 +134,18 @@ CREATE TABLE IF NOT EXISTS paket_grupa_veza (
     potvrdeno_at TEXT,
     kreirano_at TEXT NOT NULL,
     UNIQUE (paket_id, grupa_id)
+);
+"""
+
+CREATE_PAKET_GRUPA_VEZA_DOGADAJ = """
+CREATE TABLE IF NOT EXISTS paket_grupa_veza_dogadaj (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    veza_id INTEGER NOT NULL REFERENCES paket_grupa_veza(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    izvor TEXT NOT NULL,
+    razlog TEXT,
+    potvrdio TEXT,
+    dogodilo_at TEXT NOT NULL
 );
 """
 
@@ -167,6 +181,10 @@ CREATE TABLE IF NOT EXISTS izracun_rezultat (
     automatski_status TEXT,
     automatski_razlog TEXT,
     razlozi_json TEXT,
+    zastarjelo INTEGER NOT NULL DEFAULT 0,
+    zastarjelo_razlog TEXT,
+    rucno_potvrdio TEXT,
+    rucno_potvrdeno_at TEXT,
     UNIQUE (grupa_id)
 );
 """
@@ -416,6 +434,29 @@ def _migrate_paket_grupa_veza(conn: sqlite3.Connection) -> None:
         """
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_paket_stavka_paket ON paket_stavka(paket_id)")
+    conn.execute(CREATE_PAKET_GRUPA_VEZA_DOGADAJ)
+    conn.execute(
+        """
+        INSERT INTO paket_grupa_veza_dogadaj
+            (veza_id,status,izvor,razlog,potvrdio,dogodilo_at)
+        SELECT v.id,v.status,v.izvor,v.razlog,v.potvrdio,
+               COALESCE(v.potvrdeno_at,v.kreirano_at)
+        FROM paket_grupa_veza v
+        WHERE NOT EXISTS (
+            SELECT 1 FROM paket_grupa_veza_dogadaj d WHERE d.veza_id=v.id
+        )
+        """
+    )
+
+
+def ensure_paketi_rekap_columns(conn: sqlite3.Connection) -> None:
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(paketi)").fetchall()}
+    for column, ddl in {
+        "rekap_izvorni_zbroj_m3": "ALTER TABLE paketi ADD COLUMN rekap_izvorni_zbroj_m3 REAL",
+        "rekap_upozorenja_json": "ALTER TABLE paketi ADD COLUMN rekap_upozorenja_json TEXT",
+    }.items():
+        if column not in existing:
+            conn.execute(ddl)
 
 
 def _migrate_izracun_diff_columns(conn: sqlite3.Connection) -> None:
@@ -425,6 +466,10 @@ def _migrate_izracun_diff_columns(conn: sqlite3.Connection) -> None:
         "automatska_vrijednost_ps": "ALTER TABLE izracun_rezultat ADD COLUMN automatska_vrijednost_ps REAL",
         "automatski_status": "ALTER TABLE izracun_rezultat ADD COLUMN automatski_status TEXT",
         "automatski_razlog": "ALTER TABLE izracun_rezultat ADD COLUMN automatski_razlog TEXT",
+        "zastarjelo": "ALTER TABLE izracun_rezultat ADD COLUMN zastarjelo INTEGER NOT NULL DEFAULT 0",
+        "zastarjelo_razlog": "ALTER TABLE izracun_rezultat ADD COLUMN zastarjelo_razlog TEXT",
+        "rucno_potvrdio": "ALTER TABLE izracun_rezultat ADD COLUMN rucno_potvrdio TEXT",
+        "rucno_potvrdeno_at": "ALTER TABLE izracun_rezultat ADD COLUMN rucno_potvrdeno_at TEXT",
     }.items():
         if col not in cols:
             conn.execute(ddl)
@@ -437,6 +482,16 @@ def _migrate_izracun_razlozi_json(conn: sqlite3.Connection) -> None:
     cols = _table_columns(conn, "izracun_rezultat")
     if not cols or "status" not in cols:
         return
+    conn.execute(
+        """
+        UPDATE izracun_rezultat
+        SET zastarjelo=1,
+            zastarjelo_razlog=COALESCE(NULLIF(razlog,''), 'Postojeći izračun je zastario; pokrenite preračun.'),
+            status=CASE WHEN rucna_vrijednost_ps IS NOT NULL THEN 'rucno' ELSE 'izracunato' END,
+            razlog=CASE WHEN rucna_vrijednost_ps IS NOT NULL THEN razlog ELSE NULL END
+        WHERE status='zastarjelo'
+        """
+    )
     allowed = (
         "nema_paketa",
         "nema_para",
@@ -589,6 +644,7 @@ def init_db(data_dir: str | Path | None = None, db_name: str = DEFAULT_DB_NAME) 
         _migrate_cjenik_validacija(conn)
         ensure_nadmetanja_datum_otvaranja_columns(conn)
         _migrate_paket_grupa_veza(conn)
+        ensure_paketi_rekap_columns(conn)
         _migrate_izracun_diff_columns(conn)
         _migrate_izracun_razlozi_json(conn)
         _migrate_izracun_odluka_stavka(conn)

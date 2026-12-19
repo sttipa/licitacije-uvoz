@@ -24,6 +24,25 @@
   <p><a href="/?godina={{ selected_year }}">&larr; Natrag na uvoz</a></p>
   <h1>Povezivanje paketa i grupa</h1>
   <p class="muted">Nadmetanje ID: {{ nadmetanje_id }}. Prijedlog je pomo?; izra?un se pokre?e tek nakon potvr?ene veze.</p>
+  {% if overview.nadmetanje %}
+  <div class="card">
+    <strong>Datum otvaranja:</strong> {{ overview.nadmetanje.datum_otvaranja or 'nije dohvaćen' }}
+    {% if overview.nadmetanje.datum_otvaranja_izvor %}
+    <div class="muted">Izvor: {{ overview.nadmetanje.datum_otvaranja_izvor }}</div>
+    {% endif %}
+    {% if overview.nadmetanje.datum_otvaranja_dohvaceno_at %}
+    <div class="muted">Dohvaćeno: {{ overview.nadmetanje.datum_otvaranja_dohvaceno_at }}</div>
+    {% endif %}
+    <div>
+      <strong>Cjenik:</strong>
+      {% if overview.nadmetanje.cjenik %}
+      {{ overview.nadmetanje.cjenik.naziv }} — vrijedi od {{ overview.nadmetanje.cjenik.datum_primjene }} ({{ overview.nadmetanje.cjenik_status }})
+      {% else %}
+      {{ overview.nadmetanje.cjenik_status or 'nije odabran' }}
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 
   {% if poruka %}<p class="ok"><strong>{{ poruka }}</strong></p>{% endif %}
   {% if greska %}<p class="err"><strong>Gre?ka:</strong> {{ greska }}</p>{% endif %}
@@ -77,7 +96,20 @@
           <td>#{{ v.paket_id }} {{ v.paket_naziv }}<div class="muted">{{ v.paket_izvor }}</div></td>
           <td>RB {{ v.rb_grupa }} / {{ v.sumarija }}<div class="muted">{{ v.vrsta_drva or '' }} {{ '%.2f'|format(v.kolicina_m3) if v.kolicina_m3 is not none else '' }} m3</div></td>
           <td>{{ v.izvor }}</td>
-          <td>{{ v.razlog or '' }}{% if v.potvrdio %}<div class="muted">potvrdio: {{ v.potvrdio }} {{ v.potvrdeno_at or '' }}</div>{% endif %}</td>
+          <td>
+            {{ v.razlog or '' }}
+            {% if v.potvrdio %}<div class="muted">potvrdio: {{ v.potvrdio }} {{ v.potvrdeno_at or '' }}</div>{% endif %}
+            {% if v.dogadaji %}
+            <details>
+              <summary>Povijest veze ({{ v.dogadaji|length }})</summary>
+              <ol>
+                {% for d in v.dogadaji %}
+                <li>{{ d.status }} — {{ d.izvor }} — {{ d.dogodilo_at }}{% if d.potvrdio %}; korisnik: {{ d.potvrdio }}{% endif %}{% if d.razlog %}; {{ d.razlog }}{% endif %}</li>
+                {% endfor %}
+              </ol>
+            </details>
+            {% endif %}
+          </td>
           <td>{% if v.status == 'potvrdjeno' %}<span class="ok">potvr?eno</span>{% else %}<span class="warn">nije potvr?eno</span>{% endif %}</td>
           <td>
             {% if v.status != 'potvrdjeno' and v.status != 'odbijeno' %}
@@ -122,7 +154,12 @@
         <tr>
           <td>#{{ g.id }} / RB {{ g.rb_grupa }} / {{ g.sumarija }}</td>
           <td>{{ '%.2f'|format(automatski_prikaz) if automatski_prikaz is not none else '-' }}</td>
-          <td>{% if iz %}<span class="pill">{{ iz.status }}</span>{% else %}nije pokrenuto{% endif %}</td>
+          <td>
+            {% if iz %}<span class="pill">{{ iz.status }}</span>{% else %}nije pokrenuto{% endif %}
+            {% if iz and iz.zastarjelo %}
+            <div class="warn">Ulaz je zastario: {{ iz.zastarjelo_razlog or 'potreban je preračun' }}</div>
+            {% endif %}
+          </td>
           <td>{{ iz.razlog if iz and iz.status == 'nije_izracunato' else '-' }}</td>
           <td>
             {% if iz and iz.razlog and iz.status != 'nije_izracunato' %}{{ iz.razlog }}{% endif %}
@@ -142,7 +179,27 @@
                 / auto: {{ '%.2f'|format(iz.automatska_vrijednost_ps) if iz.automatska_vrijednost_ps is not none else (iz.automatski_status or '-') }}
               </div>
               {% if iz.automatski_razlog %}<div class="muted">automatski: {{ iz.automatski_razlog }}</div>{% endif %}
+              {% if iz.rucno_potvrdio or iz.rucno_potvrdeno_at %}
+              <div class="muted">Ručni iznos potvrdio: {{ iz.rucno_potvrdio or '-' }} ({{ iz.rucno_potvrdeno_at or '-' }})</div>
+              {% endif %}
             {% endif %}
+            <details style="margin-top:6px;">
+              <summary>Ručna korekcija iznosa</summary>
+              <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/rucna-vrijednost">
+                <input type="hidden" name="godina" value="{{ selected_year }}">
+                <input type="hidden" name="grupa_id" value="{{ g.id }}">
+                <label>
+                  Iznos (EUR):
+                  <input type="number" step="0.01" min="0" name="vrijednost_ps" required
+                         value="{{ '%.2f'|format(iz.rucna_vrijednost_ps) if iz and iz.rucna_vrijednost_ps is not none else '' }}">
+                </label>
+                <label>
+                  Obavezan razlog:
+                  <input type="text" name="razlog" required value="{{ iz.razlog if iz and iz.status == 'rucno' else '' }}">
+                </label>
+                <button type="submit">Spremi ručni iznos</button>
+              </form>
+            </details>
             {% if iz and iz.stavke %}
               <details style="margin-top:4px;">
                 <summary>Razrada izračuna</summary>
@@ -233,12 +290,29 @@
             <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/izracunaj" style="display:inline;">
               <input type="hidden" name="godina" value="{{ selected_year }}">
               <input type="hidden" name="grupa_id" value="{{ g.id }}">
+              {% if iz and iz.zastarjelo %}
+              <label>
+                <input type="checkbox" name="potvrdi_preracun" value="da" required>
+                Potvrđujem preračun nakon promjene ulaza
+              </label>
+              {% endif %}
               {% if iz and iz.status == 'rucno' %}
-              <button type="submit" name="potvrdi_prepis_rucnog" value="da" title="Potvrda prepisa rucnog iznosa">Potvrdi prepis i izracunaj</button>
+              <button type="submit" name="potvrdi_prepis_rucnog" value="da" title="Potvrda prepisa ručnog iznosa">Potvrdi prepis i izračunaj</button>
               {% else %}
               <button type="submit">Izračunaj iz paketa</button>
               {% endif %}
             </form>
+            {% if iz and iz.status == 'rucno' %}
+            <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/ukloni-rucnu" style="margin-top:6px;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="grupa_id" value="{{ g.id }}">
+              <label>
+                <input type="checkbox" name="potvrdi_povratak" value="da" required>
+                Potvrđujem povratak na automatski izračun
+              </label>
+              <button type="submit">Ukloni ručnu korekciju</button>
+            </form>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}
@@ -265,11 +339,62 @@
           <td>{{ '%.2f'|format(p.kolicina_m3) if p.kolicina_m3 is not none else '' }}</td>
           <td>{{ p.grupa_id or '' }}</td>
           <td>
+            {% if p.grupa_id %}
             <form method="post" action="/nadmetanja/{{ nadmetanje_id }}/paketi/ucitaj-rekapitulaciju" style="display:inline;">
               <input type="hidden" name="godina" value="{{ selected_year }}">
               <input type="hidden" name="paket_id" value="{{ p.id }}">
+              {% if p.broj_stavki %}
+              <label>
+                <input type="checkbox" name="confirm_overwrite" value="true" required>
+                Potvrđujem zamjenu stavki
+              </label>
+              {% endif %}
               <button type="submit">U?itaj rekapitulaciju</button>
             </form>
+            {% else %}
+            <span class="muted">Prvo potvrdite vezu s Grupom.</span>
+            {% endif %}
+            {% if p.rekapitulacija.broj_stavki %}
+            <details>
+              <summary>Pregled Rekapitulacije</summary>
+              <p>
+                {{ p.rekapitulacija.broj_stavki }} stavki;
+                učitano {{ '%.2f'|format(p.rekapitulacija.ukupna_kolicina_m3) if p.rekapitulacija.ukupna_kolicina_m3 is not none else '-' }} m3;
+                izvorni zbroj {{ '%.2f'|format(p.rekapitulacija.izvorni_zbroj_m3) if p.rekapitulacija.izvorni_zbroj_m3 is not none else '-' }} m3.
+              </p>
+              {% if p.rekapitulacija.upozorenja %}
+              <ul class="warn">
+                {% for upozorenje in p.rekapitulacija.upozorenja %}<li>{{ upozorenje }}</li>{% endfor %}
+              </ul>
+              {% endif %}
+              {% if p.rekapitulacija.sazetak_po_vrstama %}
+              <table style="width:auto;">
+                <thead><tr><th>Vrsta</th><th>Stavki</th><th>Količina m3</th></tr></thead>
+                <tbody>
+                  {% for vrsta in p.rekapitulacija.sazetak_po_vrstama %}
+                  <tr><td>{{ vrsta.vrsta_drva }}</td><td>{{ vrsta.broj_stavki }}</td><td>{{ '%.2f'|format(vrsta.kolicina_m3) }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+              {% endif %}
+              <table style="width:auto;">
+                <thead><tr><th>RB</th><th>Vrsta</th><th>Sortiment</th><th>Razred</th><th>Količina</th><th>Jedinica</th><th>Izvorni tekst</th></tr></thead>
+                <tbody>
+                  {% for s in p.rekapitulacija.stavke %}
+                  <tr>
+                    <td>{{ s.rb or '' }}.{{ s.redni_broj }}</td>
+                    <td>{{ s.vrsta_drva or '' }}</td>
+                    <td>{{ s.sortiment or '' }}</td>
+                    <td>{{ s.razred or '' }}</td>
+                    <td>{{ '%.3f'|format(s.kolicina_m3) if s.kolicina_m3 is not none else '' }}</td>
+                    <td>{{ s.jedinica or '' }}</td>
+                    <td>{{ s.izvorni_tekst or '' }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </details>
+            {% endif %}
           </td>
           <td class="muted">{{ p.lokalna_putanja or '' }}</td>
         </tr>

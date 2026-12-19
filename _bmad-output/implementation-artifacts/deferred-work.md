@@ -28,3 +28,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-2-validacija-nacrta-prema-pdf-kontrolnim-uzorcima.md`
   summary: Ukloniti tri duplicirana testova aktivacije i odabira cjenika u `tests/test_cjenik_validacija.py`.
   evidence: Ista imena pojavljuju se dvaput (`test_activate_validirana_blocks_same_date_and_keeps_existing_active`, `test_cannot_activate_nacrt`, `test_odabir_cjenika_po_datumu_bez_fallbacka`); duplikati su uvedeni kasnijim commitom `2cfda27`, ne Storyjem 1.2.
+
+- source_spec: `_bmad-output/planning-artifacts/epics-cjenik-vrijednost-na-ps-2026-12-14/epics.md` (Story 2.2 / FR-22)
+  summary: Dovršiti portal-prijavu i skupno otkrivanje/preuzimanje Paketa s `prodaja.hrsume.hr`.
+  evidence: Aplikacija trenutno podržava ručno zadani URL i lokalnu ZIP datoteku, ali nema dokazanu prijavu u portal, dohvat popisa svih dostupnih Paketa ni izvještaj o preuzetim/preskočenim stavkama. Za implementaciju bez nagađanja potreban je anonimizirani primjer toka prijave, popisa i preuzimanja (HTML ili HTTP/API zahtjevi/odgovori); ne uključivati lozinke ni tokene.

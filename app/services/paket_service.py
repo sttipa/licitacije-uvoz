@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import zipfile
 from datetime import datetime
@@ -20,11 +21,14 @@ from app.storage.repo import (
     get_paket,
     get_potvrdena_veza_za_grupu,
     get_potvrdena_veza_za_paket,
+    insert_paket_grupa_veza_dogadaj,
     list_izracun_dogadaji,
     list_paket_grupa_veze,
+    list_paket_grupa_veza_dogadaji,
     list_paket_stavke,
     list_paketi,
     list_prodane_grupe_za_nadmetanje,
+    list_potvrdene_veze_za_nadmetanje,
     replace_paket_stavke,
     upsert_paket,
     upsert_paket_grupa_veza,
@@ -50,13 +54,16 @@ def _safe_name(name: str) -> str:
 def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> list[str]:
     extracted: list[str] = []
     dest_dir.mkdir(parents=True, exist_ok=True)
+    resolved_root = dest_dir.resolve()
     with zipfile.ZipFile(zip_path) as zf:
         for info in zf.infolist():
             name = info.filename
             if not name or name.endswith("/"):
                 continue
-            target = (dest_dir / name).resolve()
-            if not str(target).startswith(str(dest_dir.resolve())):
+            target = (resolved_root / name).resolve()
+            try:
+                target.relative_to(resolved_root)
+            except ValueError:
                 raise ValueError(f"ZIP zapis izlazi iz ciljanog direktorija: {name}")
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, target.open("wb") as out:
@@ -345,6 +352,15 @@ def potvrdi_paket_vezu(data_dir: str | Path, veza_id: int, *, potvrdio: str = "k
         now = datetime.now().isoformat(timespec="seconds")
         conn.execute("BEGIN IMMEDIATE")
         update_paket_grupa_veza_status(conn, int(veza_id), status="potvrdjeno", razlog=veza.get("razlog"), potvrdio=potvrdio, potvrdeno_at=now, commit=False)
+        insert_paket_grupa_veza_dogadaj(
+            conn,
+            veza_id=int(veza_id),
+            status="potvrdjeno",
+            izvor=str(veza.get("izvor") or "sustav"),
+            razlog=veza.get("razlog"),
+            potvrdio=potvrdio,
+            dogodilo_at=now,
+        )
         conn.execute(
             "UPDATE paket_grupa_veza SET status='odbijeno', razlog=COALESCE(razlog,'') || '; zamijenjeno_potvrdom' WHERE paket_id=? AND id<>? AND status IN ('predlozeno','nerijesen','konflikt')",
             (paket_id, int(veza_id)),
@@ -363,7 +379,13 @@ def potvrdi_paket_vezu(data_dir: str | Path, veza_id: int, *, potvrdio: str = "k
         conn.close()
 
 
-def razvezi_paket_vezu(data_dir: str | Path, veza_id: int, *, razlog: str = "rucno_razvezano") -> dict[str, Any]:
+def razvezi_paket_vezu(
+    data_dir: str | Path,
+    veza_id: int,
+    *,
+    razlog: str = "rucno_razvezano",
+    potvrdio: str = "korisnik",
+) -> dict[str, Any]:
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     try:
@@ -371,8 +393,18 @@ def razvezi_paket_vezu(data_dir: str | Path, veza_id: int, *, razlog: str = "ruc
         if row is None:
             raise ValueError("Veza ne postoji.")
         veza = dict(row)
+        now = datetime.now().isoformat(timespec="seconds")
         conn.execute("BEGIN IMMEDIATE")
         update_paket_grupa_veza_status(conn, int(veza_id), status="odbijeno", razlog=razlog, potvrdio=None, potvrdeno_at=None, commit=False)
+        insert_paket_grupa_veza_dogadaj(
+            conn,
+            veza_id=int(veza_id),
+            status="odbijeno",
+            izvor=str(veza.get("izvor") or "sustav"),
+            razlog=razlog,
+            potvrdio=potvrdio,
+            dogodilo_at=now,
+        )
         conn.execute("UPDATE paketi SET grupa_id=NULL WHERE id=? AND grupa_id=?", (int(veza["paket_id"]), int(veza["grupa_id"])))
         conn.commit()
         return {"status": "odbijeno", "veza_id": int(veza_id)}
@@ -387,16 +419,59 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     try:
+        nadmetanje_row = conn.execute(
+            """
+            SELECT id,godina,broj_nadmetanja,datum_otvaranja,datum_otvaranja_izvor,
+                   datum_otvaranja_dohvaceno_at,cjenik_status
+            FROM nadmetanja WHERE id=?
+            """,
+            (int(nadmetanje_id),),
+        ).fetchone()
+        nadmetanje = dict(nadmetanje_row) if nadmetanje_row else None
+        if nadmetanje and nadmetanje.get("datum_otvaranja"):
+            nadmetanje["cjenik"] = conn.execute(
+                """
+                SELECT id,naziv,datum_primjene
+                FROM cjenik_verzija
+                WHERE status='aktivna' AND datum_primjene<=?
+                ORDER BY datum_primjene DESC,id DESC
+                LIMIT 1
+                """,
+                (str(nadmetanje["datum_otvaranja"])[:10],),
+            ).fetchone()
+            nadmetanje["cjenik"] = dict(nadmetanje["cjenik"]) if nadmetanje["cjenik"] else None
+        elif nadmetanje:
+            nadmetanje["cjenik"] = None
         paketi = list_paketi(conn, int(nadmetanje_id))
         veze = list_paket_grupa_veze(conn, int(nadmetanje_id))
         grupe = list_prodane_grupe_za_nadmetanje(conn, int(nadmetanje_id))
         confirmed_grupe = {int(v["grupa_id"]) for v in veze if v.get("status") == "potvrdjeno"}
         confirmed_paketi = {int(v["paket_id"]) for v in veze if v.get("status") == "potvrdjeno"}
         for p in paketi:
-            try:
-                p["broj_stavki"] = conn.execute("SELECT COUNT(*) FROM paket_stavka WHERE paket_id=?", (int(p["id"]),)).fetchone()[0]
-            except Exception:
-                p["broj_stavki"] = 0
+            stavke = list_paket_stavke(conn, int(p["id"]))
+            upozorenja_json = p.get("rekap_upozorenja_json")
+            p["broj_stavki"] = len(stavke)
+            p["rekapitulacija"] = {
+                "stavke": stavke,
+                "broj_stavki": len(stavke),
+                "ukupna_kolicina_m3": p.get("kolicina_m3"),
+                "izvorni_zbroj_m3": p.get("rekap_izvorni_zbroj_m3"),
+                "upozorenja": json.loads(upozorenja_json) if upozorenja_json else [],
+                "sazetak_po_vrstama": [],
+            }
+            po_vrstama: dict[str, dict[str, Any]] = {}
+            for stavka in stavke:
+                vrsta = str(stavka.get("vrsta_drva") or "Nepoznata vrsta")
+                sazetak = po_vrstama.setdefault(
+                    vrsta,
+                    {"vrsta_drva": vrsta, "broj_stavki": 0, "kolicina_m3": 0.0},
+                )
+                sazetak["broj_stavki"] += 1
+                if stavka.get("kolicina_m3") is not None:
+                    sazetak["kolicina_m3"] += float(stavka["kolicina_m3"])
+            p["rekapitulacija"]["sazetak_po_vrstama"] = list(po_vrstama.values())
+        for veza in veze:
+            veza["dogadaji"] = list_paket_grupa_veza_dogadaji(conn, int(veza["id"]))
         potvrdene_grupe_rows = [g for g in grupe if int(g["id"]) in confirmed_grupe]
         izracuni: dict[int, dict[str, Any] | None] = {}
         for g in potvrdene_grupe_rows:
@@ -404,7 +479,8 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
                 veza = get_potvrdena_veza_za_grupu(conn, int(g["id"]))
                 row = conn.execute(
                     "SELECT id, status, vrijednost_ps, razlog, razlozi_json, izracunato_at, cjenik_verzija_id, "
-                    "rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog "
+                    "rucna_vrijednost_ps, automatska_vrijednost_ps, automatski_status, automatski_razlog, "
+                    "zastarjelo, zastarjelo_razlog, rucno_potvrdio, rucno_potvrdeno_at "
                     "FROM izracun_rezultat WHERE grupa_id=?",
                     (int(g["id"]),),
                 ).fetchone()
@@ -539,6 +615,7 @@ def get_veze_overview(data_dir: str | Path, nadmetanje_id: int) -> dict[str, Any
             if status == "nije_izracunato" and izracun.get("razlog") in razlog_counts:
                 razlog_counts[izracun["razlog"]] += 1
         return {
+            "nadmetanje": nadmetanje,
             "paketi": paketi,
             "veze": veze,
             "grupe": grupe,
@@ -572,6 +649,15 @@ def rucno_povezi_paket_grupu(data_dir: str | Path, paket_id: int, grupa_id: int,
             "paket_id": int(paket_id), "grupa_id": int(grupa_id), "status": "potvrdjeno",
             "izvor": "rucno", "razlog": "rucni_odabir", "potvrdio": potvrdio, "potvrdeno_at": now, "kreirano_at": now,
         }, commit=False)
+        insert_paket_grupa_veza_dogadaj(
+            conn,
+            veza_id=int(veza_id),
+            status="potvrdjeno",
+            izvor="rucno",
+            razlog="rucni_odabir",
+            potvrdio=potvrdio,
+            dogodilo_at=now,
+        )
         conn.execute(
             "UPDATE paket_grupa_veza SET status='odbijeno', razlog=COALESCE(razlog,'') || '; zamijenjeno_potvrdom' WHERE paket_id=? AND id<>? AND status IN ('predlozeno','nerijesen','konflikt')",
             (int(paket_id), int(veza_id)),
@@ -624,7 +710,12 @@ def _find_rekapitulacija_file(paket: dict[str, Any]) -> Path | None:
     return good[0]
 
 
-def ucitaj_rekapitulaciju_za_paket(data_dir: str | Path, paket_id: int) -> dict[str, Any]:
+def ucitaj_rekapitulaciju_za_paket(
+    data_dir: str | Path,
+    paket_id: int,
+    *,
+    confirm_overwrite: bool = False,
+) -> dict[str, Any]:
     from app.parser.recap_parser import RecapParseError, parse_rekapitulacija
 
     db_path = init_db(data_dir)
@@ -633,6 +724,19 @@ def ucitaj_rekapitulaciju_za_paket(data_dir: str | Path, paket_id: int) -> dict[
         paket = get_paket(conn, int(paket_id))
         if paket is None:
             raise ValueError("Paket ne postoji.")
+        if paket.get("status") != "preuzet":
+            raise ValueError("Rekapitulaciju je moguće učitati samo iz preuzetog Paketa.")
+        veza = get_potvrdena_veza_za_paket(conn, int(paket_id))
+        if veza is None:
+            raise ValueError("Paket nema potvrđenu vezu s Grupom.")
+        prethodni_broj_stavki = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM paket_stavka WHERE paket_id=?",
+                (int(paket_id),),
+            ).fetchone()[0]
+        )
+        if prethodni_broj_stavki and not confirm_overwrite:
+            raise ValueError("Paket već ima učitane stavke; za zamjenu je potrebna izričita potvrda.")
         rec_path = _find_rekapitulacija_file(paket)
         if rec_path is None:
             raise RecapParseError("U paketu nije prona?ena datoteka rekapitulacije (.xlsx/.pdf).")
@@ -651,12 +755,30 @@ def ucitaj_rekapitulaciju_za_paket(data_dir: str | Path, paket_id: int) -> dict[
             }
             for s in result.stavke
         ]
+        conn.execute("BEGIN IMMEDIATE")
         replace_paket_stavke(conn, int(paket_id), rows, commit=False)
-        # store total on paket for quick display
         conn.execute(
-            "UPDATE paketi SET kolicina_m3=?, napomena=COALESCE(napomena,'') WHERE id=?",
-            (result.ukupna_kolicina_m3, int(paket_id)),
+            """
+            UPDATE paketi
+            SET kolicina_m3=?, rekap_izvorni_zbroj_m3=?, rekap_upozorenja_json=?
+            WHERE id=?
+            """,
+            (
+                result.ukupna_kolicina_m3,
+                result.izvorni_zbroj_m3,
+                json.dumps(result.upozorenja, ensure_ascii=False),
+                int(paket_id),
+            ),
         )
+        if prethodni_broj_stavki:
+            conn.execute(
+                """
+                UPDATE izracun_rezultat
+                SET zastarjelo=1, zastarjelo_razlog='Rekapitulacija Paketa je zamijenjena; pokrenite preračun.'
+                WHERE grupa_id=? AND status IN ('izracunato','rucno')
+                """,
+                (int(veza["grupa_id"]),),
+            )
         conn.commit()
         return {
             "paket_id": int(paket_id),

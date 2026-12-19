@@ -22,6 +22,7 @@ from app.storage.repo import (
     get_aktivna_za_datum,
     get_cjenik_verzija,
     insert_cjenik_aktivacija,
+    insert_izracun_dogadaj,
     insert_cjenik_stavka,
     insert_cjenik_validacija_rezultat,
     insert_cjenik_verzija,
@@ -405,6 +406,41 @@ def activate_version(data_dir: str | Path, verzija_id: int) -> dict[str, Any]:
             prethodna_verzija_id=None,
             commit=False,
         )
+        datum_primjene = str(row["datum_primjene"])[:10]
+        razlog_zastarelosti = "Aktiviran je novi Cjenik; pokrenite preračun."
+        zastarjeli = conn.execute(
+            """
+            SELECT ir.grupa_id, ir.status, ir.vrijednost_ps, ir.rucna_vrijednost_ps,
+                   ir.automatska_vrijednost_ps
+            FROM izracun_rezultat ir
+            JOIN grupe_prodane g ON g.id=ir.grupa_id
+            JOIN nadmetanja n ON n.id=g.nadmetanje_id
+            WHERE ir.status IN ('izracunato','rucno')
+              AND substr(COALESCE(n.datum_nadmetanja,''),1,10) >= ?
+            """,
+            (datum_primjene,),
+        ).fetchall()
+        for rezultat in zastarjeli:
+            conn.execute(
+                "UPDATE izracun_rezultat SET zastarjelo=1, zastarjelo_razlog=? WHERE grupa_id=?",
+                (razlog_zastarelosti, int(rezultat["grupa_id"])),
+            )
+            insert_izracun_dogadaj(
+                conn,
+                grupa_id=int(rezultat["grupa_id"]),
+                vrsta="cjenik_promijenjen",
+                dogodilo_at=aktivirano_at,
+                podaci={
+                    "verzija_id": int(verzija_id),
+                    "datum_primjene": datum_primjene,
+                    "prethodni_status": str(rezultat["status"]),
+                    "prethodna_vrijednost_ps": rezultat["vrijednost_ps"],
+                    "prethodna_rucna_vrijednost_ps": rezultat["rucna_vrijednost_ps"],
+                    "prethodna_automatska_vrijednost_ps": rezultat["automatska_vrijednost_ps"],
+                    "razlog": razlog_zastarelosti,
+                },
+                commit=False,
+            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -416,6 +452,7 @@ def activate_version(data_dir: str | Path, verzija_id: int) -> dict[str, Any]:
         "verzija_id": int(verzija_id),
         "status": "aktivna",
         "aktivirano_at": aktivirano_at,
+        "zastarjelo_grupa": len(zastarjeli),
     }
 
 

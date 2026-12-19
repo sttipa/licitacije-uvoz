@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 from app.domain.models import IZRACUN_RAZLOGI, odaberi_primarni_razlog
@@ -227,49 +227,62 @@ def _spremi_izracun_s_tragom(
     result: dict[str, Any],
     *,
     izvor: str,
+    vrsta_dogadaja: str | None = None,
+    podaci_extra: dict[str, Any] | None = None,
+    zadrzi_stavke: bool = False,
 ) -> int:
     grupa_id = int(result["grupa_id"])
     prethodno = conn.execute(
-        "SELECT status, razlog, vrijednost_ps, izracunato_at FROM izracun_rezultat WHERE grupa_id=?",
+        "SELECT status, razlog, vrijednost_ps, izracunato_at, rucna_vrijednost_ps, "
+        "automatska_vrijednost_ps, rucno_potvrdio, rucno_potvrdeno_at "
+        "FROM izracun_rezultat WHERE grupa_id=?",
         (grupa_id,),
     ).fetchone()
+    if result.get("status") == "rucno" and prethodno and str(prethodno["status"]) == "rucno":
+        result.setdefault("rucno_potvrdio", prethodno["rucno_potvrdio"])
+        result.setdefault("rucno_potvrdeno_at", prethodno["rucno_potvrdeno_at"])
     rid = upsert_izracun_rezultat(conn, result, commit=False)
-    replace_izracun_stavke(conn, rid, result.get("stavke") or [], commit=False)
-    dogadaj = "preracun" if prethodno else "izracun"
+    if not zadrzi_stavke:
+        replace_izracun_stavke(conn, rid, result.get("stavke") or [], commit=False)
+    dogadaj = vrsta_dogadaja or ("preracun" if prethodno else "izracun")
+    podaci: dict[str, Any] = {
+        "izvor": izvor,
+        "prethodno": dict(prethodno) if prethodno else None,
+        "novo": {
+            "status": result["status"],
+            "razlog": result.get("razlog"),
+            "razlozi": result.get("razlozi") or [],
+            "vrijednost_ps": result.get("vrijednost_ps"),
+            "rucna_vrijednost_ps": result.get("rucna_vrijednost_ps"),
+            "cjenik_verzija_id": result.get("cjenik_verzija_id"),
+            "automatska_vrijednost_ps": result.get("automatska_vrijednost_ps"),
+            "automatski_status": result.get("automatski_status"),
+            "automatski_razlog": result.get("automatski_razlog"),
+            "stavke": [
+                {
+                    "rb": stavka.get("rb"),
+                    "vrsta_drva": stavka.get("vrsta_drva"),
+                    "sortiment": stavka.get("kds"),
+                    "razred": stavka.get("razred"),
+                    "kolicina_m3": stavka.get("kolicina_m3"),
+                    "cijena_ps": stavka.get("cijena_ps"),
+                    "vrijednost": stavka.get("vrijednost"),
+                    "status": stavka.get("status"),
+                    "razlog": stavka.get("razlog"),
+                    "cjenik_stavka_sifra": stavka.get("cjenik_stavka_sifra"),
+                }
+                for stavka in result.get("stavke") or []
+            ],
+        },
+    }
+    if podaci_extra:
+        podaci.update(podaci_extra)
     insert_izracun_dogadaj(
         conn,
         grupa_id=grupa_id,
         vrsta=dogadaj,
         dogodilo_at=str(result["izracunato_at"]),
-        podaci={
-            "izvor": izvor,
-            "prethodno": dict(prethodno) if prethodno else None,
-            "novo": {
-                "status": result["status"],
-                "razlog": result.get("razlog"),
-                "razlozi": result.get("razlozi") or [],
-                "vrijednost_ps": result.get("vrijednost_ps"),
-                "cjenik_verzija_id": result.get("cjenik_verzija_id"),
-                "automatska_vrijednost_ps": result.get("automatska_vrijednost_ps"),
-                "automatski_status": result.get("automatski_status"),
-                "automatski_razlog": result.get("automatski_razlog"),
-                "stavke": [
-                    {
-                        "rb": stavka.get("rb"),
-                        "vrsta_drva": stavka.get("vrsta_drva"),
-                        "sortiment": stavka.get("kds"),
-                        "razred": stavka.get("razred"),
-                        "kolicina_m3": stavka.get("kolicina_m3"),
-                        "cijena_ps": stavka.get("cijena_ps"),
-                        "vrijednost": stavka.get("vrijednost"),
-                        "status": stavka.get("status"),
-                        "razlog": stavka.get("razlog"),
-                        "cjenik_stavka_sifra": stavka.get("cjenik_stavka_sifra"),
-                    }
-                    for stavka in result.get("stavke") or []
-                ],
-            },
-        },
+        podaci=podaci,
         commit=False,
     )
     return rid
@@ -685,7 +698,144 @@ def izracunaj_grupu_iz_paketa(conn, grupa: dict[str, Any], *, izracunato_at: str
     }
 
 
-def izracunaj_grupu_id_iz_paketa(data_dir: str | Path, grupa_id: int, *, force_rucno: bool = False) -> dict[str, Any]:
+def postavi_rucnu_vrijednost(
+    data_dir: str | Path,
+    grupa_id: int,
+    *,
+    vrijednost_ps: float,
+    razlog: str,
+    potvrdio: str = "korisnik",
+) -> dict[str, Any]:
+    """Spremi ručni iznos Grupe uz obavezan razlog i OS korisnika."""
+    razlog = str(razlog or "").strip()
+    if not razlog:
+        raise ValueError("Ručna korekcija zahtijeva obavezan razlog.")
+    try:
+        iznos = Decimal(str(vrijednost_ps))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError("Ručni iznos mora biti broj.") from exc
+    if not iznos.is_finite() or iznos < 0:
+        raise ValueError("Ručni iznos mora biti nenegativan broj.")
+    iznos = float(iznos.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    izracunato_at = datetime.now().isoformat(timespec="seconds")
+    try:
+        postoji_grupa = conn.execute(
+            "SELECT 1 FROM grupe_prodane WHERE id=?", (int(grupa_id),)
+        ).fetchone()
+        if postoji_grupa is None:
+            raise ValueError("Grupa ne postoji.")
+        prethodno = conn.execute(
+            "SELECT * FROM izracun_rezultat WHERE grupa_id=?", (int(grupa_id),)
+        ).fetchone()
+        automatska = None
+        automatski_status = None
+        automatski_razlog = None
+        cjenik_verzija_id = None
+        if prethodno is not None:
+            automatska = prethodno["automatska_vrijednost_ps"]
+            if automatska is None and str(prethodno["status"]) == "izracunato":
+                automatska = prethodno["vrijednost_ps"]
+            automatski_status = prethodno["automatski_status"] or str(prethodno["status"])
+            automatski_razlog = prethodno["automatski_razlog"]
+            cjenik_verzija_id = prethodno["cjenik_verzija_id"]
+        result: dict[str, Any] = {
+            "grupa_id": int(grupa_id),
+            "status": "rucno",
+            "razlog": razlog,
+            "razlozi": [],
+            "vrijednost_ps": iznos,
+            "rucna_vrijednost_ps": iznos,
+            "automatska_vrijednost_ps": automatska,
+            "automatski_status": automatski_status,
+            "automatski_razlog": automatski_razlog,
+            "cjenik_verzija_id": cjenik_verzija_id,
+            "izracunato_at": izracunato_at,
+            "zastarjelo": False,
+            "zastarjelo_razlog": None,
+            "rucno_potvrdio": str(potvrdio),
+            "rucno_potvrdeno_at": izracunato_at,
+        }
+        conn.execute("BEGIN IMMEDIATE")
+        _spremi_izracun_s_tragom(
+            conn,
+            result,
+            izvor="rucna_korekcija",
+            vrsta_dogadaja="rucna_korekcija",
+            podaci_extra={
+                "akcija": "postavljanje",
+                "potvrdio": str(potvrdio),
+                "razlog": razlog,
+            },
+            zadrzi_stavke=True,
+        )
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def ukloni_rucnu_vrijednost(
+    data_dir: str | Path,
+    grupa_id: int,
+    *,
+    potvrdio: str = "korisnik",
+) -> dict[str, Any]:
+    """Ukloni ručnu korekciju i ponovno izračunaj Grupu iz trenutnih ulaza."""
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    izracunato_at = datetime.now().isoformat(timespec="seconds")
+    try:
+        prethodno = conn.execute(
+            "SELECT * FROM izracun_rezultat WHERE grupa_id=?", (int(grupa_id),)
+        ).fetchone()
+        if prethodno is None or str(prethodno["status"]) != "rucno":
+            raise ValueError("Grupa nema ručnu korekciju koju je moguće ukloniti.")
+        grupa = conn.execute(
+            """
+            SELECT g.*, n.datum_nadmetanja, n.godina FROM grupe_prodane g
+            JOIN nadmetanja n ON n.id=g.nadmetanje_id WHERE g.id=?
+            """,
+            (int(grupa_id),),
+        ).fetchone()
+        if not grupa:
+            raise ValueError("Grupa ne postoji.")
+        result = izracunaj_grupu_iz_paketa(
+            conn, dict(grupa), izracunato_at=izracunato_at, force=True
+        )
+        conn.execute("BEGIN IMMEDIATE")
+        _spremi_izracun_s_tragom(
+            conn,
+            result,
+            izvor="rucna_korekcija",
+            vrsta_dogadaja="rucna_korekcija",
+            podaci_extra={
+                "akcija": "uklanjanje",
+                "potvrdio": str(potvrdio),
+                "prethodna_rucna_vrijednost_ps": prethodno["rucna_vrijednost_ps"],
+                "prethodni_razlog": prethodno["razlog"],
+            },
+        )
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def izracunaj_grupu_id_iz_paketa(
+    data_dir: str | Path,
+    grupa_id: int,
+    *,
+    force_rucno: bool = False,
+    potvrdi_zastarjelo: bool = False,
+) -> dict[str, Any]:
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     izracunato_at = datetime.now().isoformat(timespec="seconds")
@@ -701,6 +851,22 @@ def izracunaj_grupu_id_iz_paketa(data_dir: str | Path, grupa_id: int, *, force_r
         if not grupa:
             raise ValueError("Grupa ne postoji.")
         grupa = dict(grupa)
+        zastarjeli = conn.execute(
+            """
+            SELECT status, zastarjelo, zastarjelo_razlog, vrijednost_ps, rucna_vrijednost_ps
+            FROM izracun_rezultat WHERE grupa_id=?
+            """,
+            (int(grupa_id),),
+        ).fetchone()
+        if zastarjeli and zastarjeli["zastarjelo"] and not potvrdi_zastarjelo:
+            return {
+                "grupa_id": int(grupa_id),
+                "status": str(zastarjeli["status"]),
+                "vrijednost_ps": zastarjeli["vrijednost_ps"],
+                "rucna_vrijednost_ps": zastarjeli["rucna_vrijednost_ps"],
+                "preskoceno_zastarjelo": True,
+                "zastarjelo_razlog": zastarjeli["zastarjelo_razlog"],
+            }
         try:
             result = izracunaj_grupu_iz_paketa(conn, grupa, izracunato_at=izracunato_at, force=force_rucno)
             conn.execute("BEGIN IMMEDIATE")

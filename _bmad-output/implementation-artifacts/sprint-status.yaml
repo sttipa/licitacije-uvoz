@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 12-09-2026 14:30
-last_updated: 12-18-2026 21:59
+last_updated: 12-19-2026 12:00
 project: BMAD
 project_key: NOKEY
 tracking_system: file-system
@@ -38,23 +38,23 @@ development_status:
   epic-1: in-progress
   1-1-uvoz-dbf-a-kao-nacrt-cjenika: review
   1-2-validacija-nacrta-prema-pdf-kontrolnim-uzorcima: review
-  1-3-aktivacija-validirane-verzije: backlog
-  1-4-pregled-verzija-i-revizijskih-artefakata: backlog
+  1-3-aktivacija-validirane-verzije: done
+  1-4-pregled-verzija-i-revizijskih-artefakata: review
   epic-1-retrospective: optional
 
-  epic-2: backlog
-  2-1-dohvat-datuma-otvaranja-i-odabir-važećeg-cjenika: backlog
-  2-2-prijava-i-preuzimanje-paketa: backlog
-  2-3-predlaganje-i-potvrda-para-paket-grupa: backlog
+  epic-2: in-progress
+  2-1-dohvat-datuma-otvaranja-i-odabir-važećeg-cjenika: done
+  2-2-prijava-i-preuzimanje-paketa: in-progress
+  2-3-predlaganje-i-potvrda-para-paket-grupa: done
   epic-2-retrospective: optional
 
   epic-3: in-progress
-  3-1-učitavanje-stavki-rekapitulacije-iz-paketa: backlog
-  3-2-izračun-vrijednosti-po-retku-i-po-grupi: backlog
+  3-1-učitavanje-stavki-rekapitulacije-iz-paketa: done
+  3-2-izračun-vrijednosti-po-retku-i-po-grupi: done
   3-3-statusi-i-razlozi-neizračuna: done
   3-4-rješavanje-konflikata-i-neriješenih-vrsta: done
   3-5-trag-izračuna-i-pregled-razrade: done
-  3-6-ručna-korekcija-i-siguran-preračun: backlog
+  3-6-ručna-korekcija-i-siguran-preračun: review
   epic-3-retrospective: optional
 
   epic-4: backlog

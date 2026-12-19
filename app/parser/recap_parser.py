@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import re
+from zipfile import BadZipFile
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 
 class RecapParseError(Exception):
@@ -58,7 +60,10 @@ def _looks_like_header(cells: list[str]) -> bool:
 
 
 def _parse_xlsx(path: Path) -> RecapParseResult:
-    wb = load_workbook(path, data_only=True)
+    try:
+        wb = load_workbook(path, data_only=True)
+    except (BadZipFile, InvalidFileException, OSError, ValueError) as exc:
+        raise RecapParseError(f"Rekapitulacija nije čitljiva ({path.name}): {exc}") from exc
     stavke: list[PaketStavka] = []
     warnings: list[str] = []
     izvorni_zbroj = None
