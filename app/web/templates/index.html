@@ -431,10 +431,45 @@
         </select>
       </div>
       <div>
+        <label>Nadmetanje</label><br>
+        <select name="nadmetanje_id">
+          <option value="">(sva)</option>
+          {% for n in options.nadmetanja %}<option value="{{ n.id }}" {% if filters.nadmetanje_id == n.id %}selected{% endif %}>{{ n.broj_nadmetanja }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Mjesto prodaje / JLS</label><br>
+        <select name="mjesto_prodaje">
+          <option value="">(sva)</option>
+          {% for m in options.mjesta_prodaje %}<option value="{{ m }}" {% if filters.mjesto_prodaje == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
         <label>Šumarija</label><br>
         <select name="sumarija">
           <option value="">(sve)</option>
           {% for s in options.sumarije %}<option value="{{ s }}" {% if filters.sumarija == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>RB grupe</label><br>
+        <select name="rb_grupa">
+          <option value="">(sve)</option>
+          {% for rb in options.rb_grupe %}<option value="{{ rb }}" {% if filters.rb_grupa == rb %}selected{% endif %}>{{ rb }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Vrsta drva</label><br>
+        <select name="vrsta_drva">
+          <option value="">(sve)</option>
+          {% for v in options.vrste_drva %}<option value="{{ v }}" {% if filters.vrsta_drva == v %}selected{% endif %}>{{ v }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>KDS</label><br>
+        <select name="kds">
+          <option value="">(svi)</option>
+          {% for value in options.kds %}<option value="{{ value }}" {% if filters.kds == value %}selected{% endif %}>{{ value }}</option>{% endfor %}
         </select>
       </div>
       <div>
@@ -444,8 +479,23 @@
           {% for k in options.kupci %}<option value="{{ k }}" {% if filters.kupac == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
         </select>
       </div>
+      <div>
+        <label>Status izračuna</label><br>
+        <select name="izracun_status">
+          <option value="">(svi)</option>
+          {% for status in options.izracun_statusi %}<option value="{{ status }}" {% if filters.izracun_status == status %}selected{% endif %}>{{ status }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Razlog izračuna</label><br>
+        <select name="izracun_razlog">
+          <option value="">(svi)</option>
+          {% for reason in options.izracun_razlozi %}<option value="{{ reason }}" {% if filters.izracun_razlog == reason %}selected{% endif %}>{{ reason }}</option>{% endfor %}
+        </select>
+      </div>
       <div><button type="submit">Primijeni filtere</button></div>
       <div><a class="tab" href="/dashboard?godina={{ selected_year }}">Očisti filtere</a></div>
+      <div><a class="tab" href="{{ export_url }}">Izvezi u Excel</a></div>
     </form>
 
     <div class="kpi">
@@ -466,7 +516,7 @@
       </div>
       <div class="box">
         <div class="label">Izostavljene / neizračunate Grupe</div>
-        <div class="value"><a href="/grupe?godina={{ selected_year }}&neizracunate=1&sumarija={{ filters.sumarija|urlencode }}&kupac={{ filters.kupac|urlencode }}">{{ dashboard.totals.nije_izracunato_grupa }}</a></div>
+        <div class="value"><a href="{{ neizracunate_url }}">{{ dashboard.totals.nije_izracunato_grupa }}</a></div>
         <div class="label">Nisu uključene u Vrijednost na p.s.</div>
       </div>
       <div class="box"><div class="label">Razlika prema starim ručnim unosima EUR</div><div class="value">{{ "%.2f"|format(dashboard.totals.razlika_lic_ps) }}</div></div>
@@ -488,7 +538,7 @@
               <td>{{ status }}</td>
               <td class="num">
                 {% if status == 'nije_izracunato' %}
-                <a href="/grupe?godina={{ selected_year }}&neizracunate=1&sumarija={{ filters.sumarija|urlencode }}&kupac={{ filters.kupac|urlencode }}">{{ broj }}</a>
+                <a href="{{ neizracunate_url }}">{{ broj }}</a>
                 {% else %}{{ broj }}{% endif %}
               </td>
             </tr>
@@ -508,8 +558,7 @@
 
     <form method="post" action="/izracun/pokreni" style="margin-top:10px;">
       <input type="hidden" name="godina" value="{{ selected_year }}">
-      <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
-      <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+      {% for key, value in filters.items() %}{% if value not in (none, '') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
       <button type="submit">Izracunaj vrijednost na p.s. ({{ selected_year }})</button>
       <span class="muted">Racuna po grupama/prodanim linijama; koristi aktivni cjenik po datumu nadmetanja.</span>
     </form>
@@ -598,7 +647,8 @@
           <th>Nadm. br.</th><th>RB</th><th>Šumarija</th><th>Mjesto prodaje</th><th>Vrsta drva</th><th>KDS</th><th>Stovarište</th>
           <th class="num">Količina m3</th><th class="num">Početna EUR</th><th class="num">Početna EUR/m3</th><th class="num">% iznad</th>
           <th class="num">Izlicitirano EUR</th><th class="num">Izlicitirano EUR/m3</th><th>Kupac</th><th>OIB</th>
-          <th class="num">Vrijednost na p.s. EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th><th>Odustajanje</th>
+          <th>Status izračuna</th><th>Razlog</th><th>Verzija cjenika</th><th>Razrada</th><th class="num">Izračunata vrijednost PS EUR</th>
+          <th class="num">Stari ručni unos PS EUR</th><th class="num">EUR/m3 na p.s.</th><th>Spremi</th><th>Odustajanje</th>
         </tr>
       </thead>
       <tbody>
@@ -613,13 +663,17 @@
           <td class="num">{{ "%.2f"|format(g.izlicitirano_eur) if g.izlicitirano_eur is not none else "" }}</td>
           <td class="num">{{ "%.2f"|format(g.izlicitirano_eur_m3) if g.izlicitirano_eur_m3 is not none else "" }}</td>
           <td>{{ g.kupac_naziv or "" }}</td><td>{{ g.kupac_oib or "" }}</td>
+          <td>{% if g.izracun_status in ["izracunato", "rucno"] and g.vrijednost_ps_izracun is not none %}{{ g.izracun_status }}{% else %}nije_izracunato{% endif %}</td>
+          <td>{% if g.izracun_razlog %}{{ g.izracun_razlog }}{% elif not g.izracun_status %}Izračun nije pokrenut.{% elif g.izracun_status not in ["izracunato", "rucno"] or g.vrijednost_ps_izracun is none %}Nema uporabljivog iznosa.{% endif %}</td>
+          <td>{{ g.izracun_cjenik_naziv or "" }}{% if g.izracun_cjenik_datum_primjene %} ({{ g.izracun_cjenik_datum_primjene }}){% endif %}</td>
+          <td><a href="/nadmetanja/{{ g.nadmetanje_id }}/paketi?godina={{ selected_year }}">Otvori razradu</a></td>
+          <td class="num">{% if g.izracun_status in ["izracunato", "rucno"] and g.vrijednost_ps_izracun is not none %}{{ "%.2f"|format(g.vrijednost_ps_izracun) }}{% endif %}</td>
           <td class="num">
             <form method="post" action="/grupe/franko" class="inline">
               <input type="hidden" name="grupa_id" value="{{ g.id }}">
               <input type="hidden" name="godina" value="{{ selected_year }}">
               <input type="hidden" name="tab" value="prodano">
-              <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
-              <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+              {% for key, value in filters.items() %}{% if value not in (none, '') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
               <input type="hidden" name="next_page" value="dashboard">
               <input class="small-input num" type="text" name="franko" value="{{ ('%.2f'|format(g.franko_sumska_cesta_ukupno)) if g.franko_sumska_cesta_ukupno is not none else '' }}" placeholder="0,00">
           </td>
@@ -630,8 +684,7 @@
               <input type="hidden" name="grupa_id" value="{{ g.id }}">
               <input type="hidden" name="godina" value="{{ selected_year }}">
               <input type="hidden" name="tab" value="prodano">
-              <input type="hidden" name="sumarija" value="{{ filters.sumarija }}">
-              <input type="hidden" name="kupac" value="{{ filters.kupac }}">
+              {% for key, value in filters.items() %}{% if value not in (none, '') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
               <input type="hidden" name="next_page" value="dashboard">
               <input type="hidden" name="odustao" value="1">
               <button type="submit" class="danger" title="Kupac je odustao; linija prelazi u neprodano">Odustao</button>

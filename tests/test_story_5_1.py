@@ -115,7 +115,13 @@ def test_dashboard_links_to_filtered_unprocessed_groups_with_reasons(tmp_path):
     assert "3/4" in dashboard.text
     assert "75.00 %" in dashboard.text
     assert "Izlicitirano EUR (sve prodane Grupe)" in dashboard.text
-    assert "neizracunate=1" in dashboard.text
+    assert "izracun_status=nije_izracunato" in dashboard.text
+
+    filtered_dashboard = client.get("/dashboard?godina=2026&izracun_status=nije_izracunato")
+    assert filtered_dashboard.status_code == 200
+    assert str(grupa_id) in filtered_dashboard.text
+    assert "Izračun nije pokrenut." in filtered_dashboard.text
+    assert "Otvori razradu" in filtered_dashboard.text
 
     filtered = client.get("/grupe?godina=2026&neizracunate=1")
 

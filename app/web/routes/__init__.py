@@ -3,11 +3,11 @@ from __future__ import annotations
 import getpass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
-from urllib.parse import quote
+from typing import Any, Literal
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from app.services.backfill_service import (
@@ -42,6 +42,7 @@ from app.services.regresija_service import (
     ucitaj_baseline,
     usporedi_backfill,
 )
+from app.services.dashboard_export_service import export_dashboard_xlsx
 from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
 from app.services.paket_service import (
     download_paket_url,
@@ -60,9 +61,58 @@ from app.storage.db import get_connection, init_db
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
 
+DASHBOARD_FILTER_KEYS = (
+    "nadmetanje_id",
+    "mjesto_prodaje",
+    "sumarija",
+    "rb_grupa",
+    "vrsta_drva",
+    "kds",
+    "kupac",
+    "izracun_status",
+    "izracun_razlog",
+)
+
 
 def _data_dir(request: Request) -> str:
     return str(getattr(request.app.state, "data_dir", "data"))
+
+
+def _dashboard_filteri(
+    *,
+    nadmetanje_id: int | None = None,
+    mjesto_prodaje: str = "",
+    sumarija: str = "",
+    rb_grupa: int | None = None,
+    vrsta_drva: str = "",
+    kds: str = "",
+    kupac: str = "",
+    izracun_status: str | None = None,
+    izracun_razlog: str = "",
+) -> dict[str, Any]:
+    return {
+        "nadmetanje_id": nadmetanje_id,
+        "mjesto_prodaje": mjesto_prodaje or None,
+        "sumarija": sumarija or None,
+        "rb_grupa": rb_grupa,
+        "vrsta_drva": vrsta_drva or None,
+        "kds": kds or None,
+        "kupac": kupac or None,
+        "izracun_status": izracun_status or None,
+        "izracun_razlog": izracun_razlog or None,
+    }
+
+
+def _dashboard_url(path: str, godina: int, filteri: dict[str, Any]) -> str:
+    params: dict[str, Any] = {"godina": int(godina)}
+    params.update(
+        {
+            key: value
+            for key, value in filteri.items()
+            if key in DASHBOARD_FILTER_KEYS and value not in (None, "")
+        }
+    )
+    return f"{path}?{urlencode(params)}"
 
 
 def _years(request: Request, selected_year: int) -> list[int]:
@@ -164,17 +214,27 @@ def _render_pivot(
     request: Request,
     *,
     godina: int | None = None,
-    sumarija: str = "",
-    kupac: str = "",
+    filteri: dict[str, Any] | None = None,
     izracun_poruka: str | None = None,
 ):
     selected_year = godina or datetime.now().year
     data = get_dashboard_data(
         data_dir=_data_dir(request),
         godina=selected_year,
-        sumarija=sumarija or None,
-        kupac=kupac or None,
+        **(filteri or {}),
     )
+    export_params = {"godina": selected_year}
+    export_params.update(
+        {
+            key: value
+            for key, value in data["filters"].items()
+            if key in DASHBOARD_FILTER_KEYS and value not in (None, "")
+        }
+    )
+    export_url = f"/dashboard/izvoz.xlsx?{urlencode(export_params)}"
+    neizracunate_filters = dict(data["filters"])
+    neizracunate_filters["izracun_status"] = "nije_izracunato"
+    neizracunate_url = _dashboard_url("/dashboard", selected_year, neizracunate_filters)
     years = _years(request, selected_year)
     return templates.TemplateResponse(
         request,
@@ -195,6 +255,8 @@ def _render_pivot(
             "options": data["options"],
             "dashboard": data["dashboard"],
             "izracun_poruka": izracun_poruka,
+            "export_url": export_url,
+            "neizracunate_url": neizracunate_url,
         },
     )
 
@@ -227,12 +289,70 @@ def grupe_page(
 def dashboard_page(
     request: Request,
     godina: int | None = None,
+    nadmetanje_id: int | None = None,
+    mjesto_prodaje: str = "",
     sumarija: str = "",
+    rb_grupa: int | None = None,
+    vrsta_drva: str = "",
+    kds: str = "",
     kupac: str = "",
+    izracun_status: Literal["izracunato", "rucno", "nije_izracunato"] | None = None,
+    izracun_razlog: str = "",
     izracun_poruka: str | None = None,
 ):
     return _render_pivot(
-        request, godina=godina, sumarija=sumarija, kupac=kupac, izracun_poruka=izracun_poruka
+        request,
+        godina=godina,
+        filteri=_dashboard_filteri(
+            nadmetanje_id=nadmetanje_id,
+            mjesto_prodaje=mjesto_prodaje,
+            sumarija=sumarija,
+            rb_grupa=rb_grupa,
+            vrsta_drva=vrsta_drva,
+            kds=kds,
+            kupac=kupac,
+            izracun_status=izracun_status,
+            izracun_razlog=izracun_razlog,
+        ),
+        izracun_poruka=izracun_poruka,
+    )
+
+
+@router.get("/dashboard/izvoz.xlsx")
+def dashboard_export(
+    request: Request,
+    godina: int | None = None,
+    nadmetanje_id: int | None = None,
+    mjesto_prodaje: str = "",
+    sumarija: str = "",
+    rb_grupa: int | None = None,
+    vrsta_drva: str = "",
+    kds: str = "",
+    kupac: str = "",
+    izracun_status: Literal["izracunato", "rucno", "nije_izracunato"] | None = None,
+    izracun_razlog: str = "",
+):
+    selected_year = godina or datetime.now().year
+    data = get_dashboard_data(
+        _data_dir(request),
+        selected_year,
+        **_dashboard_filteri(
+            nadmetanje_id=nadmetanje_id,
+            mjesto_prodaje=mjesto_prodaje,
+            sumarija=sumarija,
+            rb_grupa=rb_grupa,
+            vrsta_drva=vrsta_drva,
+            kds=kds,
+            kupac=kupac,
+            izracun_status=izracun_status,
+            izracun_razlog=izracun_razlog,
+        ),
+    )
+    content = export_dashboard_xlsx(data)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="dashboard-{selected_year}.xlsx"'},
     )
 
 
@@ -287,6 +407,13 @@ def grupe_franko(
     tab: str = Form("prodano"),
     sumarija: str = Form(""),
     kupac: str = Form(""),
+    nadmetanje_id: int | None = Form(None),
+    mjesto_prodaje: str = Form(""),
+    rb_grupa: int | None = Form(None),
+    vrsta_drva: str = Form(""),
+    kds: str = Form(""),
+    izracun_status: Literal["izracunato", "rucno", "nije_izracunato"] | None = Form(None),
+    izracun_razlog: str = Form(""),
     next_page: str = Form("grupe"),
 ):
     value = None
@@ -298,8 +425,21 @@ def grupe_franko(
             value = None
     save_franko(_data_dir(request), grupa_id, value)
     target = "/dashboard" if next_page == "dashboard" else "/grupe"
-    params = f"?godina={godina}&tab={tab}&sumarija={sumarija}&kupac={kupac}"
-    return RedirectResponse(url=target + params, status_code=303)
+    if target == "/dashboard":
+        filteri = _dashboard_filteri(
+            nadmetanje_id=nadmetanje_id,
+            mjesto_prodaje=mjesto_prodaje,
+            sumarija=sumarija,
+            rb_grupa=rb_grupa,
+            vrsta_drva=vrsta_drva,
+            kds=kds,
+            kupac=kupac,
+            izracun_status=izracun_status,
+            izracun_razlog=izracun_razlog,
+        )
+        return RedirectResponse(url=_dashboard_url(target, godina, filteri), status_code=303)
+    params = urlencode({"godina": godina, "tab": tab, "sumarija": sumarija, "kupac": kupac})
+    return RedirectResponse(url=f"{target}?{params}", status_code=303)
 
 
 def _render_backfill(
@@ -584,20 +724,35 @@ def pokreni_izracun(
     godina: int = Form(...),
     sumarija: str = Form(""),
     kupac: str = Form(""),
+    nadmetanje_id: int | None = Form(None),
+    mjesto_prodaje: str = Form(""),
+    rb_grupa: int | None = Form(None),
+    vrsta_drva: str = Form(""),
+    kds: str = Form(""),
+    izracun_status: Literal["izracunato", "rucno", "nije_izracunato"] | None = Form(None),
+    izracun_razlog: str = Form(""),
 ):
     data_dir = _data_dir(request)
     summary = izracunaj_godinu(data_dir, godina)
-    dashboard = get_dashboard_data(data_dir, godina)["dashboard"]
+    filteri = _dashboard_filteri(
+        nadmetanje_id=nadmetanje_id,
+        mjesto_prodaje=mjesto_prodaje,
+        sumarija=sumarija,
+        rb_grupa=rb_grupa,
+        vrsta_drva=vrsta_drva,
+        kds=kds,
+        kupac=kupac,
+        izracun_status=izracun_status,
+        izracun_razlog=izracun_razlog,
+    )
+    dashboard = get_dashboard_data(data_dir, godina, **filteri)["dashboard"]
     razlozi = [f"{kod}={broj}" for kod, broj in dashboard["izracun_razlozi"].items() if broj]
     poruka = (
         f"Izracun zavrsen: {summary.get('izracunato', 0)} izracunato, "
         f"{summary.get('rucno', 0)} rucno, {summary.get('nije_izracunato', 0)} nije izracunato."
         + (f" Razlozi: {', '.join(razlozi)}." if razlozi else "")
     )
-    url = (
-        f"/dashboard?godina={godina}&sumarija={quote(sumarija, safe='')}&kupac={quote(kupac, safe='')}"
-        f"&izracun_poruka={quote(poruka, safe='')}"
-    )
+    url = f"{_dashboard_url('/dashboard', godina, filteri)}&izracun_poruka={quote(poruka, safe='')}"
     return RedirectResponse(url=url, status_code=303)
 
 
@@ -610,12 +765,32 @@ def grupe_odustajanje(
     tab: str = Form("prodano"),
     sumarija: str = Form(""),
     kupac: str = Form(""),
+    nadmetanje_id: int | None = Form(None),
+    mjesto_prodaje: str = Form(""),
+    rb_grupa: int | None = Form(None),
+    vrsta_drva: str = Form(""),
+    kds: str = Form(""),
+    izracun_status: Literal["izracunato", "rucno", "nije_izracunato"] | None = Form(None),
+    izracun_razlog: str = Form(""),
     next_page: str = Form("grupe"),
 ):
     save_odustajanje(_data_dir(request), grupa_id, odustao == "1")
     target = "/dashboard" if next_page == "dashboard" else "/grupe"
-    params = f"?godina={godina}&tab={tab}&sumarija={sumarija}&kupac={kupac}"
-    return RedirectResponse(url=target + params, status_code=303)
+    if target == "/dashboard":
+        filteri = _dashboard_filteri(
+            nadmetanje_id=nadmetanje_id,
+            mjesto_prodaje=mjesto_prodaje,
+            sumarija=sumarija,
+            rb_grupa=rb_grupa,
+            vrsta_drva=vrsta_drva,
+            kds=kds,
+            kupac=kupac,
+            izracun_status=izracun_status,
+            izracun_razlog=izracun_razlog,
+        )
+        return RedirectResponse(url=_dashboard_url(target, godina, filteri), status_code=303)
+    params = urlencode({"godina": godina, "tab": tab, "sumarija": sumarija, "kupac": kupac})
+    return RedirectResponse(url=f"{target}?{params}", status_code=303)
 
 
 @router.post('/nadmetanja/{nadmetanje_id}/dohvati-datum')

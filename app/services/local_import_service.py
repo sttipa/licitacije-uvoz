@@ -367,25 +367,108 @@ def get_dashboard_data(
     data_dir: str | Path = "data",
     godina: int | None = None,
     *,
+    nadmetanje_id: int | None = None,
+    mjesto_prodaje: str | None = None,
     sumarija: str | None = None,
+    rb_grupa: int | None = None,
+    vrsta_drva: str | None = None,
+    kds: str | None = None,
     kupac: str | None = None,
+    izracun_status: str | None = None,
+    izracun_razlog: str | None = None,
     samo_neizracunate: bool = False,
 ) -> dict[str, Any]:
     from app.services.dashboard_service import build_dashboard, grupa_je_obradena
-    from app.storage.repo import list_filter_options, list_neprodane_filtered, list_odustale_grupe, list_prodane_filtered
+    from app.storage.repo import (
+        list_filter_options,
+        list_nadmetanja_log,
+        list_neprodane_filtered,
+        list_odustale_grupe,
+        list_prodane_filtered,
+    )
 
     db_path = init_db(data_dir)
     conn = get_connection(db_path)
     try:
         year = int(godina) if godina is not None else __import__("datetime").datetime.now().year
-        prodano = list_prodane_filtered(conn, year, sumarija=sumarija or None, kupac=kupac or None)
+        sve_prodano = list_prodane_filtered(conn, year)
+        prodano = sve_prodano
+        if nadmetanje_id is not None:
+            prodano = [row for row in prodano if int(row["nadmetanje_id"]) == int(nadmetanje_id)]
+        if mjesto_prodaje:
+            prodano = [row for row in prodano if row.get("mjesto_prodaje") == mjesto_prodaje]
+        if sumarija:
+            prodano = [row for row in prodano if row.get("sumarija") == sumarija]
+        if rb_grupa is not None:
+            prodano = [row for row in prodano if int(row["rb_grupa"]) == int(rb_grupa)]
+        if vrsta_drva:
+            prodano = [row for row in prodano if row.get("vrsta_drva") == vrsta_drva]
+        if kds:
+            prodano = [row for row in prodano if row.get("kds") == kds]
+        if kupac:
+            prodano = [row for row in prodano if row.get("kupac_naziv") == kupac]
+        if izracun_status:
+            dopusteni_statusi = {"izracunato", "rucno", "nije_izracunato"}
+            if izracun_status not in dopusteni_statusi:
+                raise ValueError(f"Nedopušten status izračuna za filter: {izracun_status!r}.")
+            if izracun_status == "nije_izracunato":
+                prodano = [row for row in prodano if not grupa_je_obradena(row)]
+            else:
+                prodano = [row for row in prodano if row.get("izracun_status") == izracun_status]
+        if izracun_razlog:
+            prodano = [row for row in prodano if row.get("izracun_razlog") == izracun_razlog]
         if samo_neizracunate:
             prodano = [row for row in prodano if not grupa_je_obradena(row)]
-        # neprodano ne filtriramo po kupcu (nema kupca), samo sumarija
         neprodano = list_neprodane_filtered(conn, year, sumarija=sumarija or None) + _as_neprodano(
             list_odustale_grupe(conn, year, sumarija=sumarija or None)
         )
+        if kupac or izracun_status or izracun_razlog or samo_neizracunate:
+            neprodano = []
+        else:
+            if nadmetanje_id is not None:
+                neprodano = [
+                    row for row in neprodano if int(row["nadmetanje_id"]) == int(nadmetanje_id)
+                ]
+            if mjesto_prodaje:
+                neprodano = [
+                    row for row in neprodano if row.get("mjesto_prodaje") == mjesto_prodaje
+                ]
+            if rb_grupa is not None:
+                neprodano = [
+                    row for row in neprodano if int(row["rb_grupa"]) == int(rb_grupa)
+                ]
+            if vrsta_drva:
+                neprodano = [row for row in neprodano if row.get("vrsta_drva") == vrsta_drva]
+            if kds:
+                neprodano = [row for row in neprodano if row.get("kds") == kds]
         options = list_filter_options(conn, year)
+        options.update(
+            {
+                "nadmetanja": [
+                    {
+                        "id": int(row["id"]),
+                        "broj_nadmetanja": str(row["broj_nadmetanja"]),
+                    }
+                    for row in list_nadmetanja_log(conn, year)
+                ],
+                "mjesta_prodaje": sorted(
+                    {str(row["mjesto_prodaje"]) for row in sve_prodano if row.get("mjesto_prodaje")}
+                ),
+                "rb_grupe": sorted({int(row["rb_grupa"]) for row in sve_prodano}),
+                "vrste_drva": sorted(
+                    {str(row["vrsta_drva"]) for row in sve_prodano if row.get("vrsta_drva")}
+                ),
+                "kds": sorted({str(row["kds"]) for row in sve_prodano if row.get("kds")}),
+                "izracun_statusi": ("izracunato", "rucno", "nije_izracunato"),
+                "izracun_razlozi": sorted(
+                    {
+                        str(row["izracun_razlog"])
+                        for row in sve_prodano
+                        if row.get("izracun_razlog")
+                    }
+                ),
+            }
+        )
         dashboard = build_dashboard(prodano, neprodano)
         return {
             "godina": year,
@@ -393,7 +476,18 @@ def get_dashboard_data(
             "neprodano": neprodano,
             "options": options,
             "dashboard": dashboard,
-            "filters": {"sumarija": sumarija or "", "kupac": kupac or ""},
+            "filters": {
+                "nadmetanje_id": nadmetanje_id,
+                "mjesto_prodaje": mjesto_prodaje or "",
+                "sumarija": sumarija or "",
+                "rb_grupa": rb_grupa,
+                "vrsta_drva": vrsta_drva or "",
+                "kds": kds or "",
+                "kupac": kupac or "",
+                "izracun_status": izracun_status or "",
+                "izracun_razlog": izracun_razlog or "",
+                "samo_neizracunate": samo_neizracunate,
+            },
         }
     finally:
         conn.close()

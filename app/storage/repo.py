@@ -392,11 +392,19 @@ def list_prodane_filtered(
     include_odustale: bool = False,
 ) -> list[dict[str, Any]]:
     q = """
-        SELECT n.godina, n.broj_nadmetanja, g.*, ir.vrijednost_ps AS vrijednost_ps_izracun, ir.status AS izracun_status,
-               ir.razlog AS izracun_razlog, ir.razlozi_json AS izracun_razlozi_json
+        SELECT n.godina, n.broj_nadmetanja, g.*,
+               ir.vrijednost_ps AS vrijednost_ps_izracun,
+               ir.status AS izracun_status,
+               ir.razlog AS izracun_razlog,
+               ir.razlozi_json AS izracun_razlozi_json,
+               ir.rucna_vrijednost_ps AS rucna_vrijednost_ps_izracun,
+               ir.cjenik_verzija_id AS izracun_cjenik_verzija_id,
+               cv.naziv AS izracun_cjenik_naziv,
+               cv.datum_primjene AS izracun_cjenik_datum_primjene
         FROM grupe_prodane g
         JOIN nadmetanja n ON n.id = g.nadmetanje_id
         LEFT JOIN izracun_rezultat ir ON ir.grupa_id = g.id
+        LEFT JOIN cjenik_verzija cv ON cv.id = ir.cjenik_verzija_id
         WHERE n.godina = ?
     """
     params: list[Any] = [int(godina)]

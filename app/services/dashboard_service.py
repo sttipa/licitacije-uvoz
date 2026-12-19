@@ -59,8 +59,12 @@ def build_dashboard(prodano: list[dict[str, Any]], neprodano: list[dict[str, Any
         'izlicitirano_eur': _r2(sum_izl),
         'pondered_pct': round(pondered_pct, 4) if pondered_pct is not None else None,
         'vrijednost_ps': _r2(sum_ps),
-        'vrijednost_ps_izracun': _r2(sum_vrijednost) if count_vrijednost else None,
-        'placeno_vise': _r2(sum_placeno_vise) if grupe_s_izlicitiranim else None,
+        'vrijednost_ps_izracun': (
+            _r2(sum_vrijednost) if count_vrijednost or not prodano else None
+        ),
+        'placeno_vise': (
+            _r2(sum_placeno_vise) if grupe_s_izlicitiranim or not prodano else None
+        ),
         'placeno_vise_grupa': len(grupe_s_izlicitiranim),
         'izracunato_grupa': count_vrijednost,
         'nije_izracunato_grupa': izostavljeno_grupa,
