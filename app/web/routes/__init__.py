@@ -3,12 +3,19 @@ from __future__ import annotations
 import getpass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app.services.backfill_service import (
+    get_backfill_izvjestaj,
+    get_backfill_preview,
+    list_backfill_izvjestaji,
+    pokreni_backfill,
+)
 from app.services.import_log_service import get_import_log
 from app.services.local_import_service import (
     get_dashboard_data,
@@ -271,6 +278,108 @@ def grupe_franko(
     target = "/dashboard" if next_page == "dashboard" else "/grupe"
     params = f"?godina={godina}&tab={tab}&sumarija={sumarija}&kupac={kupac}"
     return RedirectResponse(url=target + params, status_code=303)
+
+
+def _render_backfill(
+    request: Request,
+    *,
+    godina: int,
+    nadmetanje_id: int | None = None,
+    preview: dict[str, Any] | None = None,
+    izvjestaj: dict[str, Any] | None = None,
+    poruka: str | None = None,
+    greska: str | None = None,
+):
+    data_dir = _data_dir(request)
+    return templates.TemplateResponse(
+        request,
+        "backfill.html",
+        {
+            "active_page": "backfill",
+            "selected_year": godina,
+            "years": _years(request, godina),
+            "nadmetanje_id": nadmetanje_id,
+            "preview": preview or get_backfill_preview(data_dir, godina, nadmetanje_id),
+            "runs": list_backfill_izvjestaji(data_dir, godina),
+            "izvjestaj": izvjestaj,
+            "poruka": poruka,
+            "greska": greska,
+        },
+    )
+
+
+def _id_ili_none(value: Any) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return int(value)
+
+
+@router.get("/backfill", response_class=HTMLResponse)
+def backfill(request: Request, godina: int | None = None, nadmetanje_id: str | None = None):
+    return _render_backfill(
+        request,
+        godina=godina or datetime.now().year,
+        nadmetanje_id=_id_ili_none(nadmetanje_id),
+    )
+
+
+@router.post("/backfill/pregled", response_class=HTMLResponse)
+def backfill_pregled(
+    request: Request,
+    godina: int = Form(...),
+    nadmetanje_id: str | None = Form(None),
+):
+    return _render_backfill(
+        request,
+        godina=godina,
+        nadmetanje_id=_id_ili_none(nadmetanje_id),
+        poruka="Pregled je spreman; nijedan podatak nije promijenjen.",
+    )
+
+
+@router.post("/backfill/pokreni", response_class=HTMLResponse)
+def backfill_pokreni(
+    request: Request,
+    godina: int = Form(...),
+    nadmetanje_id: str | None = Form(None),
+    potvrdi: str | None = Form(None),
+):
+    odabrani_nadmetanje = _id_ili_none(nadmetanje_id)
+    if potvrdi != "da":
+        return _render_backfill(
+            request,
+            godina=godina,
+            nadmetanje_id=odabrani_nadmetanje,
+            greska="Potvrdite pokretanje backfilla prije promjene podataka.",
+        )
+    try:
+        izvjestaj = pokreni_backfill(
+            _data_dir(request), godina, nadmetanje_id=odabrani_nadmetanje, potvrdi=True
+        )
+        return _render_backfill(
+            request,
+            godina=godina,
+            nadmetanje_id=odabrani_nadmetanje,
+            izvjestaj=izvjestaj,
+            poruka=f"Backfill #{izvjestaj['id']} je završen.",
+        )
+    except Exception as exc:
+        return _render_backfill(
+            request, godina=godina, nadmetanje_id=odabrani_nadmetanje, greska=str(exc)
+        )
+
+
+@router.get("/backfill/{run_id}", response_class=HTMLResponse)
+def backfill_izvjestaj(request: Request, run_id: int, godina: int | None = None):
+    izvjestaj = get_backfill_izvjestaj(_data_dir(request), run_id)
+    if izvjestaj is None:
+        return RedirectResponse(url="/backfill", status_code=303)
+    return _render_backfill(
+        request,
+        godina=godina or int(izvjestaj["godina"]),
+        nadmetanje_id=izvjestaj.get("nadmetanje_id"),
+        izvjestaj=izvjestaj,
+    )
 
 
 @router.post("/izracun/pokreni")

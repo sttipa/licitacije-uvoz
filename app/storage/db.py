@@ -219,6 +219,42 @@ CREATE TABLE IF NOT EXISTS izracun_dogadaj (
 );
 """
 
+CREATE_BACKFILL_RUN = """
+CREATE TABLE IF NOT EXISTS backfill_run (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    godina INTEGER NOT NULL,
+    opseg TEXT NOT NULL CHECK (opseg IN ('godina','nadmetanje')),
+    nadmetanje_id INTEGER,
+    parametri_json TEXT,
+    status TEXT NOT NULL CHECK (status IN ('u_toku','zavrsen','prekinut')),
+    zapoceto_at TEXT NOT NULL,
+    zavrseno_at TEXT,
+    ukupno_grupa INTEGER NOT NULL DEFAULT 0,
+    obradeno_grupa INTEGER NOT NULL DEFAULT 0,
+    izracunato INTEGER NOT NULL DEFAULT 0,
+    rucno INTEGER NOT NULL DEFAULT 0,
+    nije_izracunato INTEGER NOT NULL DEFAULT 0,
+    preskoceno INTEGER NOT NULL DEFAULT 0,
+    broj_gresaka INTEGER NOT NULL DEFAULT 0,
+    ukupni_iznos REAL NOT NULL DEFAULT 0,
+    trajanje_sekundi REAL
+);
+"""
+
+CREATE_BACKFILL_RUN_GRUPA = """
+CREATE TABLE IF NOT EXISTS backfill_run_grupa (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES backfill_run(id) ON DELETE CASCADE,
+    grupa_id INTEGER NOT NULL REFERENCES grupe_prodane(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    razlog TEXT,
+    vrijednost_ps REAL,
+    dogodilo_at TEXT NOT NULL,
+    detalji_json TEXT,
+    UNIQUE (run_id, grupa_id)
+);
+"""
+
 CREATE_CJENIK_STAVKA = """
 CREATE TABLE IF NOT EXISTS cjenik_stavka (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,6 +324,8 @@ CREATE TABLE IF NOT EXISTS ponuditelji (
 {CREATE_CJENIK_AKTIVACIJA}
 {CREATE_IZRACUN_REZULTAT}
 {CREATE_IZRACUN_STAVKA}
+{CREATE_BACKFILL_RUN}
+{CREATE_BACKFILL_RUN_GRUPA}
 {CREATE_PAKETI}
 {CREATE_PAKET_GRUPA_VEZA}
 {CREATE_PAKET_STAVKA}
@@ -591,6 +629,7 @@ def _migrate_izracun_odluka_stavka(conn: sqlite3.Connection) -> None:
     )
     conn.execute(CREATE_IZRACUN_DOGADAJ)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_izracun_dogadaj_grupa ON izracun_dogadaj(grupa_id, id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_backfill_run_grupa_run ON backfill_run_grupa(run_id, id)")
     postojece = conn.execute(
         """
         SELECT ir.*

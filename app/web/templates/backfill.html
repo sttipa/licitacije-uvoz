@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backfill — Nadmetanja Ogulin</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; color: #1f2937; background:#f8fafc; }
+    h1 { margin-bottom: 4px; }
+    h2 { margin-top: 24px; margin-bottom: 8px; }
+    h3 { margin: 18px 0 8px; }
+    .muted { color: #6b7280; margin-top: 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; background:#fff; }
+    th, td { border: 1px solid #d1d5db; padding: 6px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+    th { background: #f3f4f6; }
+    .num { text-align: right; white-space: nowrap; }
+    .empty { margin-top: 12px; padding: 12px; background: #fff; border: 1px solid #e5e7eb; }
+    form { margin: 0; }
+    select, button { padding: 6px 10px; font-size: 13px; }
+    .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+    .card { border: 1px solid #e5e7eb; background: #fff; padding: 14px; margin-top: 16px; border-radius: 6px; }
+    .ok { color: #166534; }
+    .warn { color: #92400e; }
+    .err { color: #991b1b; }
+    .nav { display:flex; gap:8px; margin: 14px 0 18px; flex-wrap:wrap; }
+    .nav a { padding:10px 16px; border:1px solid #9ca3af; background:#fff; color:#111827; text-decoration:none; border-radius:6px; font-weight:600; }
+    .nav a.active { background:#0f766e; color:#fff; border-color:#0f766e; }
+    .kpi { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    .kpi .box { border:1px solid #d1d5db; background:#f9fafb; padding:10px 12px; border-radius:6px; min-width:150px; }
+    .kpi .label { font-size:12px; color:#6b7280; }
+    .kpi .value { font-size:20px; font-weight:700; margin-top:4px; }
+    .table-wrap { overflow:auto; }
+  </style>
+</head>
+<body>
+  <h1>Backfill — Vrijednost na p.s. ({{ selected_year }})</h1>
+  <p class="muted">Skupni izračun prodanih Grupa s pregledom opsega prije potvrde.</p>
+
+  <div class="nav">
+    <a href="/?godina={{ selected_year }}">1. Uvoz i dnevnik</a>
+    <a href="/grupe?godina={{ selected_year }}&tab=prodano">2. Grupe</a>
+    <a href="/dashboard?godina={{ selected_year }}">3. Dashboard (PIVOT)</a>
+    <a class="active" href="/backfill?godina={{ selected_year }}">4. Backfill</a>
+  </div>
+
+  {% if poruka %}<p class="ok">{{ poruka }}</p>{% endif %}
+  {% if greska %}<p class="err">{{ greska }}</p>{% endif %}
+
+  <div class="card">
+    <h3 style="margin-top:0">1. Odabir opsega</h3>
+    <div class="row">
+      <form method="post" action="/backfill/pregled">
+        <label>Godina:
+          <select name="godina">
+            {% for g in years %}<option value="{{ g }}" {% if g == selected_year %}selected{% endif %}>{{ g }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Nadmetanje:
+          <select name="nadmetanje_id">
+            <option value="">Sva nadmetanja (cijela godina)</option>
+            {% for n in preview.izracuni_nadmetanja %}
+            <option value="{{ n.id }}" {% if n.id == nadmetanje_id %}selected{% endif %}>#{{ n.broj_nadmetanja }} ({{ n.broj_grupa }} grupa)</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit">Prikaži pregled</button>
+      </form>
+    </div>
+    <p class="muted">Pregled je samo čitanje — prije potvrde backfill ne mijenja nijedan podatak.</p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">2. Pregled opsega</h3>
+    <div class="kpi">
+      <div class="box"><div class="label">Prodane Grupe u opsegu</div><div class="value">{{ preview.prodano }}</div></div>
+      <div class="box"><div class="label">Neprodane Grupe (izvan opsega)</div><div class="value">{{ preview.neprodano }}</div></div>
+      <div class="box"><div class="label">Stare vrijednosti za migraciju</div><div class="value warn">{{ preview.stare_vrijednosti }}</div></div>
+      <div class="box"><div class="label">Odustale Grupe (preskaču se)</div><div class="value warn">{{ preview.odustalo }}</div></div>
+      <div class="box"><div class="label">Grupe za obradu</div><div class="value">{{ preview.za_obradu }}</div></div>
+      <div class="box"><div class="label">Već izračunato</div><div class="value">{{ preview.postojeci_izracuni }}</div></div>
+    </div>
+    <form method="post" action="/backfill/pokreni" style="margin-top:14px;">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <input type="hidden" name="nadmetanje_id" value="{{ nadmetanje_id or '' }}">
+      <label><input type="checkbox" name="potvrdi" value="da" required> Potvrđujem pokretanje backfilla nad {{ preview.za_obradu }} Grupa</label>
+      <button type="submit">Pokreni backfill</button>
+    </form>
+  </div>
+
+  {% if izvjestaj %}
+  <div class="card">
+    <h3 style="margin-top:0">Izvještaj #{{ izvjestaj.id }} — {{ izvjestaj.status }}</h3>
+    <p class="muted">Opseg: {{ izvjestaj.parametri.opseg }}{% if izvjestaj.nadmetanje_id %} (nadmetanje #{{ izvjestaj.nadmetanje_id }}){% endif %} · neprodane Grupe isključene: {{ izvjestaj.parametri.neprodano_izvan_opsega or 0 }} · početak {{ izvjestaj.zapoceto_at }} · trajanje {{ izvjestaj.trajanje_sekundi or 0 }} s</p>
+    <div class="kpi">
+      <div class="box"><div class="label">Obrađeno Grupa</div><div class="value">{{ izvjestaj.obradeno_grupa }} / {{ izvjestaj.ukupno_grupa }}</div></div>
+      <div class="box"><div class="label">Izračunato</div><div class="value ok">{{ izvjestaj.izracunato }}</div></div>
+      <div class="box"><div class="label">Ručno / migrirano</div><div class="value">{{ izvjestaj.rucno }}</div></div>
+      <div class="box"><div class="label">Nije izračunato</div><div class="value warn">{{ izvjestaj.nije_izracunato }}</div></div>
+      <div class="box"><div class="label">Preskočeno</div><div class="value warn">{{ izvjestaj.preskoceno }}</div></div>
+      <div class="box"><div class="label">Greške</div><div class="value err">{{ izvjestaj.broj_gresaka }}</div></div>
+      <div class="box"><div class="label">Ukupni iznos EUR</div><div class="value">{{ '%.2f'|format(izvjestaj.ukupni_iznos) }}</div></div>
+    </div>
+    {% if izvjestaj.razlozi %}
+    <h3>Razlozi</h3>
+    <table style="width:auto;min-width:280px;">
+      <thead><tr><th>Razlog</th><th class="num">Broj Grupa</th></tr></thead>
+      <tbody>{% for kod, broj in izvjestaj.razlozi.items() %}<tr><td>{{ kod }}</td><td class="num">{{ broj }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+    <h3>Grupe</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Nadm.</th><th>Grupa</th><th>Status</th><th class="num">Vrijednost EUR</th><th>Razlog</th></tr></thead>
+        <tbody>
+          {% for g in izvjestaj.grupe %}
+          <tr>
+            <td>{{ g.broj_nadmetanja }}</td>
+            <td>{{ g.rb_grupa }}{% if g.sumarija %} / {{ g.sumarija }}{% endif %}</td>
+            <td>{{ g.status }}</td>
+            <td class="num">{% if g.vrijednost_ps is not none %}{{ '%.2f'|format(g.vrijednost_ps) }}{% endif %}</td>
+            <td>{{ g.razlog or '' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h3 style="margin-top:0">Povijest runova</h3>
+    {% if runs %}
+    <table style="width:auto;min-width:560px;">
+      <thead><tr><th>Run</th><th>Opseg</th><th>Status</th><th class="num">Obrađeno</th><th class="num">Iznos EUR</th><th>Početak</th></tr></thead>
+      <tbody>
+        {% for r in runs %}
+        <tr>
+          <td><a href="/backfill/{{ r.id }}?godina={{ selected_year }}">#{{ r.id }}</a></td>
+          <td>{{ r.parametri.opseg }}{% if r.nadmetanje_id %} / {{ r.nadmetanje_id }}{% endif %}</td>
+          <td>{{ r.status }}</td>
+          <td class="num">{{ r.obradeno_grupa }} / {{ r.ukupno_grupa }}</td>
+          <td class="num">{{ '%.2f'|format(r.ukupni_iznos) }}</td>
+          <td>{{ r.zapoceto_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="empty">Nema backfill runova za ovu godinu.</div>{% endif %}
+  </div>
+</body>
+</html>

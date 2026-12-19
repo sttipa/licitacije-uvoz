@@ -1028,3 +1028,155 @@ def delete_paket_stavke(conn: sqlite3.Connection, paket_id: int, *, commit: bool
     conn.execute("DELETE FROM paket_stavka WHERE paket_id=?", (int(paket_id),))
     if commit:
         conn.commit()
+
+
+def list_backfill_grupe_u_opsegu(
+    conn: sqlite3.Connection, godina: int, nadmetanje_id: int | None = None
+) -> list[dict[str, Any]]:
+    """Prodane Grupe u opsegu backfilla (ukljucujuci odustale, koje se preskacu)."""
+    sql = """
+        SELECT g.id, g.nadmetanje_id, g.vrsta_drva, g.kds, g.kolicina_m3,
+               g.odustao, g.franko_sumska_cesta_ukupno,
+               n.godina, n.broj_nadmetanja, n.datum_nadmetanja
+        FROM grupe_prodane g
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE n.godina = ?
+    """
+    params: list[Any] = [int(godina)]
+    if nadmetanje_id is not None:
+        sql += " AND g.nadmetanje_id = ?"
+        params.append(int(nadmetanje_id))
+    sql += " ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke, g.id"
+    return [dict(row) for row in conn.execute(sql, tuple(params)).fetchall()]
+
+
+def broj_neprodanih_grupa(
+    conn: sqlite3.Connection, godina: int, nadmetanje_id: int | None = None
+) -> int:
+    sql = """
+        SELECT COUNT(*) FROM grupe_neprodane gn
+        JOIN nadmetanja n ON n.id = gn.nadmetanje_id
+        WHERE n.godina = ?
+    """
+    params: list[Any] = [int(godina)]
+    if nadmetanje_id is not None:
+        sql += " AND gn.nadmetanje_id = ?"
+        params.append(int(nadmetanje_id))
+    return int(conn.execute(sql, tuple(params)).fetchone()[0])
+
+
+def insert_backfill_run(conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = False) -> int:
+    cur = conn.execute(
+        """
+        INSERT INTO backfill_run (
+            godina, opseg, nadmetanje_id, parametri_json, status, zapoceto_at,
+            zavrseno_at, ukupno_grupa, obradeno_grupa, izracunato, rucno,
+            nije_izracunato, preskoceno, broj_gresaka, ukupni_iznos, trajanje_sekundi
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            int(record["godina"]),
+            str(record["opseg"]),
+            record.get("nadmetanje_id"),
+            record.get("parametri_json"),
+            str(record.get("status", "u_toku")),
+            str(record["zapoceto_at"]),
+            record.get("zavrseno_at"),
+            int(record.get("ukupno_grupa", 0)),
+            int(record.get("obradeno_grupa", 0)),
+            int(record.get("izracunato", 0)),
+            int(record.get("rucno", 0)),
+            int(record.get("nije_izracunato", 0)),
+            int(record.get("preskoceno", 0)),
+            int(record.get("broj_gresaka", 0)),
+            float(record.get("ukupni_iznos", 0) or 0),
+            record.get("trajanje_sekundi"),
+        ),
+    )
+    if commit:
+        conn.commit()
+    return int(cur.lastrowid)
+
+
+def update_backfill_run(
+    conn: sqlite3.Connection, run_id: int, updates: dict[str, Any], *, commit: bool = False
+) -> None:
+    dopusteno = {
+        "status", "zavrseno_at", "obradeno_grupa", "izracunato", "rucno",
+        "nije_izracunato", "preskoceno", "broj_gresaka", "ukupni_iznos", "trajanje_sekundi",
+    }
+    stavke = {k: v for k, v in updates.items() if k in dopusteno}
+    if not stavke:
+        return
+    sql = ", ".join(f"{k}=?" for k in stavke)
+    conn.execute(
+        f"UPDATE backfill_run SET {sql} WHERE id=?",
+        (*stavke.values(), int(run_id)),
+    )
+    if commit:
+        conn.commit()
+
+
+def get_backfill_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM backfill_run WHERE id=?", (int(run_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def list_backfill_runs(conn: sqlite3.Connection, godina: int | None = None) -> list[dict[str, Any]]:
+    if godina is None:
+        rows = conn.execute("SELECT * FROM backfill_run ORDER BY id DESC").fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM backfill_run WHERE godina=? ORDER BY id DESC", (int(godina),)
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def insert_backfill_run_grupa(
+    conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = False
+) -> None:
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO backfill_run_grupa (
+            run_id, grupa_id, status, razlog, vrijednost_ps, dogodilo_at, detalji_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            int(record["run_id"]),
+            int(record["grupa_id"]),
+            str(record["status"]),
+            record.get("razlog"),
+            record.get("vrijednost_ps"),
+            str(record["dogodilo_at"]),
+            record.get("detalji_json"),
+        ),
+    )
+    if commit:
+        conn.commit()
+
+
+def get_backfill_run_grupa(
+    conn: sqlite3.Connection, run_id: int, grupa_id: int
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM backfill_run_grupa WHERE run_id=? AND grupa_id=?",
+        (int(run_id), int(grupa_id)),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def list_backfill_run_grupe(conn: sqlite3.Connection, run_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT bg.*, g.rb_grupa, g.sumarija, g.rb_stavke, n.broj_nadmetanja
+        FROM backfill_run_grupa bg
+        JOIN grupe_prodane g ON g.id = bg.grupa_id
+        JOIN nadmetanja n ON n.id = g.nadmetanje_id
+        WHERE bg.run_id=?
+        ORDER BY CAST(n.broj_nadmetanja AS INTEGER), g.rb_grupa, g.sumarija, g.rb_stavke, bg.id
+        """,
+        (int(run_id),),
+    ).fetchall()
+    return [dict(row) for row in rows]
