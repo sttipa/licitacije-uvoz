@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Regresijska usporedba — Nadmetanja Ogulin</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; color: #1f2937; background:#f8fafc; }
+    h1 { margin-bottom: 4px; }
+    h2 { margin-top: 24px; margin-bottom: 8px; }
+    h3 { margin: 18px 0 8px; }
+    .muted { color: #6b7280; margin-top: 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; background:#fff; }
+    th, td { border: 1px solid #d1d5db; padding: 6px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+    th { background: #f3f4f6; }
+    .num { text-align: right; white-space: nowrap; }
+    .empty { margin-top: 12px; padding: 12px; background: #fff; border: 1px solid #e5e7eb; }
+    form { margin: 0; }
+    select, button, input[type=file] { padding: 6px 10px; font-size: 13px; }
+    .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+    .card { border: 1px solid #e5e7eb; background: #fff; padding: 14px; margin-top: 16px; border-radius: 6px; }
+    .ok { color: #166534; }
+    .warn { color: #92400e; }
+    .err { color: #991b1b; }
+    .referenca { display:inline-block; padding:4px 8px; background:#fef3c7; border:1px solid #f59e0b; border-radius:4px; color:#92400e; font-weight:700; font-size:12px; }
+    .nav { display:flex; gap:8px; margin: 14px 0 18px; flex-wrap:wrap; }
+    .nav a { padding:10px 16px; border:1px solid #9ca3af; background:#fff; color:#111827; text-decoration:none; border-radius:6px; font-weight:600; }
+    .nav a.active { background:#0f766e; color:#fff; border-color:#0f766e; }
+    .kpi { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    .kpi .box { border:1px solid #d1d5db; background:#f9fafb; padding:10px 12px; border-radius:6px; min-width:150px; }
+    .kpi .label { font-size:12px; color:#6b7280; }
+    .kpi .value { font-size:20px; font-weight:700; margin-top:4px; }
+    .table-wrap { overflow:auto; }
+    details { cursor:pointer; }
+    details table { margin-top:6px; }
+  </style>
+</head>
+<body>
+  <h1>Regresijska usporedba ({{ selected_year }})</h1>
+  <p class="muted">Kontrola novog izračuna prema starom Excelu — bez prepisivanja produkcijskih vrijednosti.</p>
+
+  <div class="nav">
+    <a href="/?godina={{ selected_year }}">1. Uvoz i dnevnik</a>
+    <a href="/grupe?godina={{ selected_year }}&tab=prodano">2. Grupe</a>
+    <a href="/dashboard?godina={{ selected_year }}">3. Dashboard (PIVOT)</a>
+    <a href="/backfill?godina={{ selected_year }}">4. Backfill</a>
+    <a class="active" href="/regresija?godina={{ selected_year }}">5. Regresija</a>
+  </div>
+
+  {% if poruka %}<p class="ok">{{ poruka }}</p>{% endif %}
+  {% if greska %}<p class="err">{{ greska }}</p>{% endif %}
+
+  <div class="card">
+    <h3 style="margin-top:0">Excel baseline <span class="referenca">REGRESIJSKA REFERENCA — nije produkcijski izvor</span></h3>
+    {% if status_baselinea.ucitan %}
+    <p class="muted">
+      {{ status_baselinea.datoteka_naziv }} · učitano {{ status_baselinea.ucitano_at }} ·
+      ukupno <strong>{{ '%.2f'|format(status_baselinea.ukupni_iznos) }} EUR</strong> ·
+      {{ status_baselinea.broj_grupa }} Grupa / {{ status_baselinea.broj_redaka }} redaka
+    </p>
+    {% else %}
+    <p class="warn">{{ status_baselinea.greska }}</p>
+    {% endif %}
+    <form method="post" action="/regresija/baseline" enctype="multipart/form-data" style="margin-top:10px;">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <div class="row">
+        <input type="file" name="datoteka" accept=".xlsx,.xlsm" required>
+        <button type="submit">Učitaj / zamijeni baseline</button>
+      </div>
+    </form>
+    <p class="muted">Baseline se koristi samo za usporedbu. Backfill ga ne prepisuje, a njegove se vrijednosti ne upisuju u rezultate.</p>
+  </div>
+
+  {% if usporedba %}
+  <div class="card">
+    <h3 style="margin-top:0">
+      Usporedba runa #<a href="/backfill/{{ usporedba.run_id }}">{{ usporedba.run_id }}</a>
+    </h3>
+    <form method="get" action="/regresija" class="row">
+      <input type="hidden" name="godina" value="{{ selected_year }}">
+      <label>Backfill run:
+        <select name="run_id">
+          {% for r in runovi %}
+          <option value="{{ r.id }}" {% if r.id == odabrani_run_id %}selected{% endif %}>#{{ r.id }} — {{ r.zavrseno_at or r.zapoceto_at }} ({{ r.obradeno_grupa }}/{{ r.ukupno_grupa }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Prikaz:
+        <select name="klasifikacija">
+          <option value="">Sve Grupe u usporedbi</option>
+          <option value="objašnjiva" {% if klasifikacija == 'objašnjiva' %}selected{% endif %}>Samo objašnjive</option>
+          <option value="neobjašnjiva" {% if klasifikacija == 'neobjašnjiva' %}selected{% endif %}>Samo neobjašnjive</option>
+        </select>
+      </label>
+      <label><input type="checkbox" name="samo_razlike" value="1" {% if samo_razlike %}checked{% endif %}> Samo Grupe s razlikom</label>
+      <button type="submit">Prikaži</button>
+    </form>
+
+    <div class="kpi">
+      <div class="box"><div class="label">Backfill ({{ usporedba.broj_grupa_usporedba }} Grupa)</div><div class="value">{{ '%.2f'|format(usporedba.backfill_iznos) }} EUR</div></div>
+      <div class="box"><div class="label">Excel baseline (iste Grupe)</div><div class="value">{{ '%.2f'|format(usporedba.baseline_iznos) }} EUR</div></div>
+      <div class="box"><div class="label">Apsolutna razlika</div><div class="value {{ 'ok' if usporedba.apsolutna_razlika == 0 else 'err' }}">{{ '%.2f'|format(usporedba.apsolutna_razlika) }} EUR</div></div>
+      <div class="box"><div class="label">Relativna razlika</div><div class="value">{{ '%.4f'|format(usporedba.relativna_razlika) if usporedba.relativna_razlika is not none else '—' }} %</div></div>
+      <div class="box"><div class="label">Grupe u usporedbi</div><div class="value">{{ usporedba.broj_grupa_usporedba }} / {{ usporedba.broj_grupa_u_runu }}</div></div>
+      <div class="box"><div class="label">Razlike / neobjašnjive</div><div class="value warn">{{ usporedba.broj_razlika }} / {{ usporedba.broj_neobjašnjive }}</div></div>
+    </div>
+    <p class="muted">
+      Cijeli Excel (referenca): <strong>{{ '%.2f'|format(usporedba.baseline_referenca) }} EUR</strong>
+      · izostavljeno {{ usporedba.broj_izostavljeno }} · bez baselinea {{ usporedba.broj_bez_baselinea }}.
+      Razlike se ne prihvaćaju automatski.
+    </p>
+    {% if usporedba.baseline.upozorenja %}
+    <p class="warn">Upozorenja iz baselinea: {{ usporedba.baseline.upozorenja | join('; ') }}</p>
+    {% endif %}
+
+    <h3>Grupe s razlikom i njihova klasifikacija</h3>
+    {% if usporedba.grupe %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Nadm.</th><th>Grupa</th><th>Status</th>
+            <th class="num">Backfill EUR</th><th class="num">Baseline EUR</th>
+            <th class="num">Razlika EUR</th><th>Klasifikacija</th><th>Objašnjenje</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in usporedba.grupe %}
+          <tr>
+            <td>{{ g.nadmetanje or '—' }}</td>
+            <td>{{ g.rb_grupa }}{% if g.sumarija %} / {{ g.sumarija }}{% endif %}</td>
+            <td>{{ g.status }}</td>
+            <td class="num">{{ '%.2f'|format(g.backfill_iznos) }}</td>
+            <td class="num">{{ '%.2f'|format(g.baseline_iznos) }}</td>
+            <td class="num {{ 'err' if g.klasifikacija == 'neobjašnjiva' else '' }}">{{ '%.2f'|format(g.razlika) }}</td>
+            <td>{{ g.klasifikacija }}</td>
+            <td>
+              <details>
+                <summary>{{ g.razlog_klasifikacije }}</summary>
+                <div class="muted">
+                  Razlog izračuna: {{ g.razlog_izracuna or '—' }}<br>
+                  Automatska vrijednost: {% if g.automatska_vrijednost_ps is not none %}{{ '%.2f'|format(g.automatska_vrijednost_ps) }} EUR{% else %}—{% endif %}<br>
+                  Redaka u Excelu: {{ g.baseline_redaka }} · događaja: {{ g.broj_dogadaja }}
+                </div>
+                {% if g.stavke %}
+                <table style="width:auto;min-width:520px;">
+                  <thead><tr><th>Rb</th><th>Vrsta drva</th><th>KDS</th><th class="num">Količina</th><th class="num">Cijena p.s.</th><th class="num">Vrijednost</th><th>Status</th><th>Razlog</th></tr></thead>
+                  <tbody>
+                    {% for s in g.stavke %}
+                    <tr>
+                      <td>{{ s.rb }}</td><td>{{ s.vrsta_drva or '' }}</td><td>{{ s.kds or '' }}</td>
+                      <td class="num">{{ s.kolicina_m3 if s.kolicina_m3 is not none else '' }}</td>
+                      <td class="num">{{ s.cijena_ps if s.cijena_ps is not none else '' }}</td>
+                      <td class="num">{{ '%.2f'|format(s.vrijednost) if s.vrijednost is not none else '' }}</td>
+                      <td>{{ s.status }}</td><td>{{ s.razlog or '' }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+                {% else %}<p class="muted">Razrada stavki nije dostupna.</p>{% endif %}
+              </details>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<div class="empty">Nema Grupa za prikazani filtar.</div>{% endif %}
+
+    {% if usporedba.izostavljene %}
+    <h3>Izostavljene Grupe (nisu tretirane kao nula)</h3>
+    <table style="width:auto;min-width:620px;">
+      <thead><tr><th>Nadm.</th><th>Grupa</th><th>Status</th><th>Razlog izostavljanja</th></tr></thead>
+      <tbody>
+        {% for g in usporedba.izostavljene %}
+        <tr><td>{{ g.nadmetanje or '—' }}</td><td>{{ g.rb_grupa }}{% if g.sumarija %} / {{ g.sumarija }}{% endif %}</td><td>{{ g.status }}</td><td>{{ g.razlog_izostavljanja }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if usporedba.bez_baselinea %}
+    <h3>Grupe bez vrijednosti u Excel baselineu</h3>
+    <table style="width:auto;min-width:620px;">
+      <thead><tr><th>Nadm.</th><th>Grupa</th><th>Status</th><th>Backfill EUR</th></tr></thead>
+      <tbody>
+        {% for g in usporedba.bez_baselinea %}
+        <tr><td>{{ g.nadmetanje or '—' }}</td><td>{{ g.rb_grupa }}{% if g.sumarija %} / {{ g.sumarija }}{% endif %}</td><td>{{ g.status }}</td><td class="num">{{ '%.2f'|format(g.backfill_iznos) if g.backfill_iznos is not none else '' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+  {% endif %}
+</body>
+</html>

@@ -1205,3 +1205,43 @@ def list_backfill_run_grupe(conn: sqlite3.Connection, run_id: int) -> list[dict[
         (int(run_id),),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def get_regresija_baseline(
+    conn: sqlite3.Connection, godina: int
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM regresija_baseline WHERE godina=?", (int(godina),)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def save_regresija_baseline(
+    conn: sqlite3.Connection, record: dict[str, Any], *, commit: bool = True
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO regresija_baseline (
+            godina, datoteka_naziv, datoteka_putanja, sha256, ukupni_iznos,
+            broj_grupa, ucitano_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(godina) DO UPDATE SET
+            datoteka_naziv=excluded.datoteka_naziv,
+            datoteka_putanja=excluded.datoteka_putanja,
+            sha256=excluded.sha256,
+            ukupni_iznos=excluded.ukupni_iznos,
+            broj_grupa=excluded.broj_grupa,
+            ucitano_at=excluded.ucitano_at
+        """,
+        (
+            int(record["godina"]),
+            str(record["datoteka_naziv"]),
+            str(record["datoteka_putanja"]),
+            str(record["sha256"]),
+            float(record["ukupni_iznos"]),
+            int(record["broj_grupa"]),
+            str(record["ucitano_at"]),
+        ),
+    )
+    if commit:
+        conn.commit()

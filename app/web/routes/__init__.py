@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -21,6 +21,7 @@ from app.services.backfill_service import (
     zaustavi_backfill,
 )
 from app.services.import_log_service import get_import_log
+from app.parser.baseline_parser import BaselineParseError
 from app.services.local_import_service import (
     get_dashboard_data,
     get_groups_overview,
@@ -34,6 +35,12 @@ from app.services.izracun_service import (
     potvrdi_odabir_cjenika,
     postavi_rucnu_vrijednost,
     ukloni_rucnu_vrijednost,
+)
+from app.services.regresija_service import (
+    RegresijaError,
+    get_status_baselinea,
+    ucitaj_baseline,
+    usporedi_backfill,
 )
 from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
 from app.services.paket_service import (
@@ -477,6 +484,87 @@ def backfill_izvjestaj(request: Request, run_id: int, godina: int | None = None)
         nadmetanje_id=izvjestaj.get("nadmetanje_id"),
         izvjestaj=izvjestaj,
     )
+
+
+def _render_regresija(
+    request: Request,
+    *,
+    godina: int,
+    run_id: int | None = None,
+    samo_razlike: bool = False,
+    klasifikacija: str | None = None,
+    poruka: str | None = None,
+    greska: str | None = None,
+):
+    data_dir = _data_dir(request)
+    status = get_status_baselinea(data_dir, godina)
+    runovi = [r for r in list_backfill_izvjestaji(data_dir, godina) if r["status"] == "zavrsen"]
+    odabrani = int(run_id) if run_id is not None else (int(runovi[0]["id"]) if runovi else None)
+    usporedba = None
+    if odabrani is None:
+        greska = greska or "Nema završenih backfill runova za ovu godinu."
+    else:
+        try:
+            usporedba = usporedi_backfill(
+                data_dir,
+                odabrani,
+                samo_razlike=samo_razlike,
+                klasifikacija=klasifikacija,
+            )
+        except (RegresijaError, BaselineParseError) as exc:
+            greska = greska or str(exc)
+    return templates.TemplateResponse(
+        request,
+        "regresija.html",
+        {
+            "active_page": "regresija",
+            "selected_year": godina,
+            "years": _years(request, godina),
+            "status_baselinea": status,
+            "runovi": runovi,
+            "odabrani_run_id": odabrani,
+            "usporedba": usporedba,
+            "samo_razlike": samo_razlike,
+            "klasifikacija": klasifikacija,
+            "poruka": poruka,
+            "greska": greska,
+        },
+    )
+
+
+@router.get("/regresija", response_class=HTMLResponse)
+def regresija(
+    request: Request,
+    godina: int | None = None,
+    run_id: int | None = None,
+    samo_razlike: str | None = None,
+    klasifikacija: str | None = None,
+):
+    return _render_regresija(
+        request,
+        godina=godina or datetime.now().year,
+        run_id=run_id,
+        samo_razlike=str(samo_razlike).lower() in {"1", "da", "true"},
+        klasifikacija=klasifikacija or None,
+    )
+
+
+@router.post("/regresija/baseline", response_class=HTMLResponse)
+async def regresija_ucitaj_baseline(
+    request: Request,
+    godina: int = Form(...),
+    datoteka: UploadFile = File(...),
+):
+    try:
+        ucitaj_baseline(
+            _data_dir(request),
+            godina,
+            datoteka.filename or "baseline.xlsx",
+            await datoteka.read(),
+        )
+        return RedirectResponse(url=f"/regresija?godina={godina}", status_code=303)
+    except BaselineParseError as exc:
+        return _render_regresija(request, godina=godina, greska=str(exc))
 
 
 @router.post("/izracun/pokreni")
