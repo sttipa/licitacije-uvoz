@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sqlite3
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +11,13 @@ from typing import Any
 
 import httpx
 
+from app.adapters.portal_prodaja import (
+    DEFAULT_USP,
+    PortalProdajaError,
+    download_paket_file,
+    list_paket_files,
+    login,
+)
 from app.domain.models import IZRACUN_RAZLOGI, IZRACUN_STATUSES
 from app.services.izracun_service import _map_sortiment, _map_vrsta
 from app.storage.db import get_connection, init_db
@@ -21,6 +29,7 @@ from app.storage.repo import (
     get_paket,
     get_potvrdena_veza_za_grupu,
     get_potvrdena_veza_za_paket,
+    insert_izracun_dogadaj,
     insert_paket_grupa_veza_dogadaj,
     list_izracun_dogadaji,
     list_paket_grupa_veze,
@@ -33,6 +42,7 @@ from app.storage.repo import (
     upsert_paket,
     upsert_paket_grupa_veza,
     update_paket_grupa_veza_status,
+    upsert_izracun_rezultat,
 )
 
 DEFAULT_TIMEOUT = 30.0
@@ -198,6 +208,306 @@ def download_paket_url(
             pass
         raise
     finally:
+        conn.close()
+
+
+def _paket_matches_grupa(paket: Any, grupa: dict[str, Any]) -> bool:
+    """Pravilo odabira paketa za grupu: partija/RB grupe mora biti u paketu."""
+    rb = str(grupa.get("rb_grupa") or "").strip()
+    if not rb:
+        return False
+    partija = str(getattr(paket, "partija", "") or "").strip()
+    if partija == rb or partija.endswith("-" + rb):
+        return True
+    return rb in _extract_numbers(str(getattr(paket, "naziv", "") or ""))
+
+
+def _oznaci_grupe_bez_paketa(
+    conn: sqlite3.Connection,
+    *,
+    nadmetanje_id: int,
+    grupa_id: int | None,
+    kod: str,
+    razlog: str,
+) -> None:
+    """AC4: grupa dobiva status nije_izracunato s razlogom, bez diranja izračunatih."""
+    if grupa_id is not None:
+        ciljne = [dict(r) for r in conn.execute(
+            "SELECT id FROM grupe_prodane WHERE id=? AND nadmetanje_id=?",
+            (int(grupa_id), int(nadmetanje_id)),
+        ).fetchall()]
+    else:
+        ciljne = list_prodane_grupe_za_nadmetanje(conn, int(nadmetanje_id))
+    if not ciljne:
+        return
+    sada = datetime.now().isoformat(timespec="seconds")
+    promijenjeno = 0
+    for grupa in ciljne:
+        gid = int(grupa["id"])
+        prethodno = conn.execute(
+            "SELECT status FROM izracun_rezultat WHERE grupa_id=?", (gid,)
+        ).fetchone()
+        if prethodno and str(prethodno["status"]) in ("izracunato", "rucno"):
+            continue
+        upsert_izracun_rezultat(conn, {
+            "grupa_id": gid,
+            "status": "nije_izracunato",
+            "razlog": kod,
+            "razlozi": [{"kod": kod, "opis": razlog}],
+            "izracunato_at": sada,
+            "stavke": [],
+        }, commit=False)
+        insert_izracun_dogadaj(conn, grupa_id=gid, vrsta="izracun", dogodilo_at=sada,
+                               podaci={"izvor": "portal", "novo": {"status": "nije_izracunato", "razlog": kod}},
+                               commit=False)
+        promijenjeno += 1
+    if promijenjeno:
+        conn.commit()
+
+
+def download_paketi_s_portala(
+    data_dir: str | Path,
+    nadmetanje_id: int,
+    *,
+    username: str,
+    password: str,
+    usp: str = DEFAULT_USP,
+    confirm_overwrite: bool = False,
+    grupa_id: int | None = None,
+    client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """Prijavi se na prodaja.hrsume.hr i preuzmi pakete nadmetanja.
+
+    Ako je ``grupa_id`` zadan, preuzimaju se samo paketi čija partija/RB
+    odgovara toj grupi. Lozinka postoji samo u ovom pozivu: ne sprema se u
+    bazu, datoteke ni poruke. HTTP klijent se zatvara nakon preuzimanja.
+    """
+    db_path = init_db(data_dir)
+    conn = get_connection(db_path)
+    owns_client = client is None
+    http = client or httpx.Client(timeout=DEFAULT_TIMEOUT, follow_redirects=True)
+    found: list[dict[str, Any]] = []
+    downloaded: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    try:
+        nad = conn.execute("SELECT * FROM nadmetanja WHERE id=?", (int(nadmetanje_id),)).fetchone()
+        if nad is None:
+            raise ValueError("Nadmetanje ne postoji.")
+        nad = dict(nad)
+        godina = int(nad["godina"])
+        broj = str(nad["broj_nadmetanja"])
+        dest_dir = _paket_dir(data_dir, godina, broj)
+
+        grupa: dict[str, Any] | None = None
+        if grupa_id is not None:
+            grow = conn.execute(
+                "SELECT * FROM grupe_prodane WHERE id=? AND nadmetanje_id=?",
+                (int(grupa_id), int(nadmetanje_id)),
+            ).fetchone()
+            if grow is None:
+                raise ValueError("Grupa ne postoji u ovom nadmetanju.")
+            grupa = dict(grow)
+
+        login(http, username, password)
+        paketi = list_paket_files(http, godina=godina, broj_nadmetanja=broj, usp=usp)
+        if grupa is not None:
+            paketi = [p for p in paketi if _paket_matches_grupa(p, grupa)]
+        found = [
+            {
+                "naziv": p.naziv,
+                "partija": p.partija,
+                "kolicina_m3": p.kolicina_m3,
+                "row_id": p.row_id,
+            }
+            for p in paketi
+        ]
+        if not paketi:
+            reason = (
+                f"nema Paketa: portal za grupu RB {grupa['rb_grupa']} nije pronašao dostupan paket."
+                if grupa is not None
+                else "nema Paketa: portal za ovo nadmetanje nije pronašao nijedan dostupan paket."
+            )
+            _oznaci_grupe_bez_paketa(conn, nadmetanje_id=int(nadmetanje_id), grupa_id=grupa_id,
+                                     kod="nema_paketa", razlog=reason)
+            return {
+                "status": "nema_paketa",
+                "poruka": reason,
+                "nadmetanje_id": int(nadmetanje_id),
+                "grupa_id": grupa_id,
+                "pronadeno": 0,
+                "preuzeto": 0,
+                "preskoceno": 0,
+                "gresaka": 0,
+                "paketi": [],
+                "preuzeti": [],
+                "preskoceni": [],
+                "greske": [],
+            }
+
+        seen_names: set[str] = set()
+        for paket in paketi:
+            name = _safe_name(paket.naziv)
+            if name in seen_names:
+                stem, suffix = Path(name).stem, Path(name).suffix
+                name = f"{stem}-{paket.row_id}{suffix}"
+            seen_names.add(name)
+            dest = dest_dir / name
+            row = {
+                "naziv": dest.name,
+                "partija": paket.partija,
+                "kolicina_m3": paket.kolicina_m3,
+            }
+            existing = conn.execute(
+                "SELECT * FROM paketi WHERE nadmetanje_id=? AND naziv=? AND izvor='portal'",
+                (int(nadmetanje_id), dest.name),
+            ).fetchone()
+            # Privremena greška nije potvrđeni paket: smije se pokušati ponovno.
+            if existing and str(existing["status"]) != "greska" and not confirm_overwrite:
+                skipped.append({**row, "razlog": "Paket već postoji; potrebna potvrda za zamjenu."})
+                continue
+            tmp = dest.with_suffix(dest.suffix + ".tmp")
+            extract_tmp = dest_dir / f".{dest.stem}-extract-{paket.row_id}"
+            backup_zip: Path | None = None
+            backup_extract: Path | None = None
+            try:
+                content = download_paket_file(http, paket.row_id)
+                if len(content) < 4:
+                    raise ValueError("Preuzeti sadržaj je prazan ili neispravan.")
+                tmp.write_bytes(content)
+                if not zipfile.is_zipfile(tmp):
+                    raise ValueError("Preuzeti sadržaj nije valjana ZIP arhiva.")
+                extract_dir = dest_dir / dest.stem
+                if extract_tmp.exists():
+                    shutil.rmtree(extract_tmp)
+                extracted = _safe_extract_zip(tmp, extract_tmp)
+
+                # Atomarna zamjena: stari ZIP i raspakirani sadržaj ostaju netaknuti
+                # dok novi sadržaj nije potpuno preuzet i raspakiran.
+                if dest.exists():
+                    backup_zip = dest.with_suffix(dest.suffix + ".bak")
+                    if backup_zip.exists():
+                        backup_zip.unlink()
+                    dest.replace(backup_zip)
+                if extract_dir.exists():
+                    backup_extract = extract_dir.with_name(extract_dir.name + ".bak")
+                    if backup_extract.exists():
+                        shutil.rmtree(backup_extract)
+                    extract_dir.replace(backup_extract)
+                tmp.replace(dest)
+                extract_tmp.replace(extract_dir)
+                if backup_zip is not None and backup_zip.exists():
+                    backup_zip.unlink()
+                if backup_extract is not None and backup_extract.exists():
+                    shutil.rmtree(backup_extract)
+
+                rec = {
+                    "nadmetanje_id": int(nadmetanje_id),
+                    "grupa_id": (existing["grupa_id"] if existing else None) or (grupa_id if grupa else None),
+                    "naziv": dest.name,
+                    "izvor": "portal",
+                    "status": "preuzet",
+                    "lokalna_putanja": str(dest),
+                    "sha256": _sha256(dest),
+                    "velicina_b": dest.stat().st_size,
+                    "preuzet_at": datetime.now().isoformat(timespec="seconds"),
+                    "napomena": (
+                        f"ID retka portala: {paket.row_id}"
+                        + (f"; partija: {paket.partija}" if paket.partija else "")
+                        + f"; raspakirano_datoteka={len(extracted)}"
+                    ),
+                }
+                upsert_paket(conn, rec, commit=True)
+                if paket.kolicina_m3 is not None:
+                    conn.execute(
+                        "UPDATE paketi SET kolicina_m3=? WHERE nadmetanje_id=? AND naziv=? AND izvor='portal'",
+                        (paket.kolicina_m3, int(nadmetanje_id), dest.name),
+                    )
+                    conn.commit()
+                downloaded.append({**row, "paket": rec, "raspakirano": len(extracted)})
+            except Exception as exc:  # jedan paket ne prekida ostale
+                # Rollback zamjene prije bilježenja greške.
+                if backup_extract is not None and backup_extract.exists():
+                    if extract_dir.exists():
+                        shutil.rmtree(extract_dir)
+                    backup_extract.replace(extract_dir)
+                if backup_zip is not None and backup_zip.exists():
+                    if dest.exists():
+                        dest.unlink()
+                    backup_zip.replace(dest)
+                if tmp.exists():
+                    tmp.unlink()
+                if extract_tmp.exists():
+                    shutil.rmtree(extract_tmp)
+                reason = str(exc)
+                errors.append({**row, "razlog": reason})
+                # Ne prepisuj ispravan zapis ako je preuzimanje već jednom uspjelo.
+                if not (existing and str(existing["status"]) == "preuzet" and dest.exists()):
+                    upsert_paket(conn, {
+                        "nadmetanje_id": int(nadmetanje_id),
+                        "grupa_id": existing["grupa_id"] if existing else (grupa_id if grupa else None),
+                        "naziv": dest.name,
+                        "izvor": "portal",
+                        "status": "greska",
+                        "lokalna_putanja": None,
+                        "sha256": None,
+                        "velicina_b": None,
+                        "preuzet_at": datetime.now().isoformat(timespec="seconds"),
+                        "napomena": reason,
+                    }, commit=True)
+
+        if errors and not downloaded:
+            status = "greska"
+        elif downloaded and errors:
+            status = "djelomicno"
+        elif downloaded:
+            status = "preuzet"
+        else:
+            status = "preskoceno"
+        if status in ("greska", "nema_paketa"):
+            _oznaci_grupe_bez_paketa(conn, nadmetanje_id=int(nadmetanje_id), grupa_id=grupa_id,
+                                     kod=status, razlog=errors[0]["razlog"] if errors else "nema Paketa")
+        return {
+            "status": status,
+            "nadmetanje_id": int(nadmetanje_id),
+            "grupa_id": grupa_id,
+            "pronadeno": len(paketi),
+            "preuzeto": len(downloaded),
+            "preskoceno": len(skipped),
+            "gresaka": len(errors),
+            "paketi": found,
+            "preuzeti": downloaded,
+            "preskoceni": skipped,
+            "greske": errors,
+        }
+    except (PortalProdajaError, httpx.HTTPError) as exc:
+        reason = str(exc)
+        kind = getattr(exc, "kind", "greska")
+        upsert_paket(conn, {
+            "nadmetanje_id": int(nadmetanje_id), "grupa_id": grupa_id, "naziv": f"portal-{kind}",
+            "izvor": "portal", "status": "greska", "lokalna_putanja": None, "sha256": None,
+            "velicina_b": None, "preuzet_at": datetime.now().isoformat(timespec="seconds"),
+            "napomena": reason,
+        }, commit=True)
+        _oznaci_grupe_bez_paketa(conn, nadmetanje_id=int(nadmetanje_id), grupa_id=grupa_id,
+                                 kod="greska", razlog=reason)
+        return {
+            "status": "greska",
+            "poruka": reason,
+            "nadmetanje_id": int(nadmetanje_id),
+            "grupa_id": grupa_id,
+            "pronadeno": len(found),
+            "preuzeto": 0,
+            "preskoceno": 0,
+            "gresaka": 1,
+            "paketi": found,
+            "preuzeti": [],
+            "preskoceni": [],
+            "greske": [{"razlog": reason}],
+        }
+    finally:
+        if owns_client:
+            http.close()
         conn.close()
 
 

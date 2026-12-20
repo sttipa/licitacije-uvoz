@@ -177,7 +177,26 @@
       <p class="err"><strong>Datum otvaranja nije dohvacen:</strong> {{ last_import.datum_error }}</p>
     {% endif %}
     {% if last_import.paket_info %}
-      <p class="ok"><strong>Paket:</strong> {{ last_import.paket_info.status }} {{ last_import.paket_info.naziv or (last_import.paket_info.paket.naziv if last_import.paket_info.paket else '') }}{% if last_import.paket_info.poruka %} - {{ last_import.paket_info.poruka }}{% endif %}</p>
+      <p class="ok"><strong>Paket:</strong> {{ last_import.paket_info.status }}{% if last_import.paket_info.naziv or (last_import.paket_info.paket.naziv if last_import.paket_info.paket else '') %} {{ last_import.paket_info.naziv or last_import.paket_info.paket.naziv }}{% endif %}{% if last_import.paket_info.poruka %} - {{ last_import.paket_info.poruka }}{% endif %}</p>
+      {% if last_import.paket_info.pronadeno is not none %}
+        <p>Pronađeno: {{ last_import.paket_info.pronadeno }}, preuzeto: {{ last_import.paket_info.preuzeto }}, preskočeno: {{ last_import.paket_info.preskoceno }}, grešaka: {{ last_import.paket_info.gresaka }}.</p>
+        {% if last_import.paket_info.paketi %}
+          <div><strong>Pronađeni paketi:</strong>
+            <ul>{% for p in last_import.paket_info.paketi %}<li>{{ p.naziv }}{% if p.partija %} - partija {{ p.partija }}{% endif %}{% if p.kolicina_m3 %} - {{ '%.2f'|format(p.kolicina_m3) }} m3{% endif %}</li>{% endfor %}</ul>
+          </div>
+        {% endif %}
+        {% if last_import.paket_info.preuzeti %}
+          <div class="ok"><strong>Preuzeti paketi:</strong>
+            <ul>{% for p in last_import.paket_info.preuzeti %}<li>{{ p.naziv }}</li>{% endfor %}</ul>
+          </div>
+        {% endif %}
+        {% if last_import.paket_info.preskoceni %}
+          <ul>{% for p in last_import.paket_info.preskoceni %}<li class="warn">{{ p.naziv }} - {{ p.razlog }}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if last_import.paket_info.greske %}
+          <ul>{% for p in last_import.paket_info.greske %}<li class="err">{{ p.naziv or 'Portal' }} - {{ p.razlog }}</li>{% endfor %}</ul>
+        {% endif %}
+      {% endif %}
     {% endif %}
     {% if last_import.paket_error %}
       <p class="err"><strong>Paket greska:</strong> {{ last_import.paket_error }}</p>
@@ -230,6 +249,17 @@
               <input type="password" name="password" placeholder="lozinka (opcionalno)" style="width:140px;">
               <label><input type="checkbox" name="confirm_overwrite" value="1"> zamijeni</label>
               <button type="submit">Preuzmi URL</button>
+            </form>
+            <form method="post" action="/nadmetanja/{{ row.id }}/paket-portal" style="margin-top:6px;">
+              <input type="hidden" name="godina" value="{{ selected_year }}">
+              <input type="hidden" name="tab" value="{{ tab }}">
+              <div style="font-weight:bold; margin-bottom:3px;">Prijava na prodaja.hrsume.hr</div>
+              <input type="text" name="username" placeholder="korisničko ime" style="width:140px;">
+              <input type="password" name="password" placeholder="lozinka" style="width:140px;">
+              <input type="text" name="usp" value="UŠP OGULIN" style="width:120px;">
+              <label><input type="checkbox" name="confirm_overwrite" value="1"> zamijeni postojeće</label>
+              <button type="submit">Preuzmi sve pakete</button>
+              <div class="muted">Lozinka se ne sprema.</div>
             </form>
             {% set pkts = paketi_by_nadmetanje.get(row.id, []) if paketi_by_nadmetanje else [] %}
             {% if pkts %}
@@ -368,6 +398,20 @@
               <ul>{% for razlog in g.izracun_razlozi %}<li>{{ razlog.kod }}{% if razlog.opis %}: {{ razlog.opis }}{% endif %}</li>{% endfor %}</ul>
               {% endif %}
               <a href="/nadmetanja/{{ g.nadmetanje_id }}/paketi?godina={{ selected_year }}">Otvori Grupu za rješavanje</a>
+              <details style="margin-top:6px;">
+                <summary>Preuzmi paket za ovu grupu</summary>
+                <form method="post" action="/nadmetanja/{{ g.nadmetanje_id }}/paket-portal" style="margin-top:4px;">
+                  <input type="hidden" name="godina" value="{{ selected_year }}">
+                  <input type="hidden" name="tab" value="{{ tab }}">
+                  <input type="hidden" name="grupa_id" value="{{ g.id }}">
+                  <input type="text" name="username" placeholder="korisničko ime" style="width:130px;">
+                  <input type="password" name="password" placeholder="lozinka" style="width:130px;">
+                  <input type="text" name="usp" value="UŠP OGULIN" style="width:110px;">
+                  <label><input type="checkbox" name="confirm_overwrite" value="1"> zamijeni postojeće</label>
+                  <button type="submit">Preuzmi za RB {{ g.rb_grupa }}</button>
+                  <div class="muted">Lozinka se ne sprema.</div>
+                </form>
+              </details>
             </td>
             {% endif %}
           </tr>

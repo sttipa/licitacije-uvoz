@@ -46,6 +46,7 @@ from app.services.dashboard_export_service import export_dashboard_xlsx
 from app.services.portal_service import fetch_new_auctions, import_portal_auction, fetch_datum_otvaranja_for_nadmetanje
 from app.services.paket_service import (
     download_paket_url,
+    download_paketi_s_portala,
     import_local_paket,
     get_paketi_for_logs,
     predlozi_veze_za_nadmetanje,
@@ -874,6 +875,40 @@ def paket_url(
             confirm_overwrite=confirm_overwrite,
             username=username.strip() or None,
             password=password or None,
+        )
+    except Exception as exc:
+        error = str(exc)
+    finally:
+        password = ''  # do not retain
+    last_import = {'results': [], 'summary': {'uvezeno':0,'preskoceno':0,'greska':0,'nema_ogulin_podataka':0,'za_potvrdu':[]}, 'paket_info': info, 'paket_error': error}
+    return _render_uvoz(request, godina=godina, tab=tab, import_result=last_import, portal_check={'items': [], 'errors': []})
+
+
+@router.post('/nadmetanja/{nadmetanje_id}/paket-portal')
+def paket_portal(
+    request: Request,
+    nadmetanje_id: int,
+    godina: int = Form(...),
+    tab: str = Form('prodano'),
+    username: str = Form(''),
+    password: str = Form(''),
+    usp: str = Form('UŠP OGULIN'),
+    confirm_overwrite: bool = Form(False),
+    grupa_id: int | None = Form(None),
+):
+    error = None
+    info = None
+    try:
+        if not username.strip() or not password:
+            raise ValueError('Korisničko ime i lozinka su obavezni za prijavu na portal.')
+        info = download_paketi_s_portala(
+            _data_dir(request),
+            nadmetanje_id,
+            username=username.strip(),
+            password=password,
+            usp=usp.strip() or 'UŠP OGULIN',
+            confirm_overwrite=confirm_overwrite,
+            grupa_id=grupa_id,
         )
     except Exception as exc:
         error = str(exc)

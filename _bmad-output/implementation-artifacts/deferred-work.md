@@ -32,3 +32,8 @@
 - source_spec: `_bmad-output/planning-artifacts/epics-cjenik-vrijednost-na-ps-2026-12-14/epics.md` (Story 2.2 / FR-22)
   summary: Dovršiti portal-prijavu i skupno otkrivanje/preuzimanje Paketa s `prodaja.hrsume.hr`.
   evidence: Aplikacija trenutno podržava ručno zadani URL i lokalnu ZIP datoteku, ali nema dokazanu prijavu u portal, dohvat popisa svih dostupnih Paketa ni izvještaj o preuzetim/preskočenim stavkama. Za implementaciju bez nagađanja potreban je anonimizirani primjer toka prijave, popisa i preuzimanja (HTML ili HTTP/API zahtjevi/odgovori); ne uključivati lozinke ni tokene.
+
+## Deferred from: code review of epics.md (2026-12-20)
+
+- **Hash Paketa nije prikazan u detalju Grupe** (`app/web/templates/index.html:268-270`) — blok `pkts` ispisuje `izvor / naziv / status / preuzet_at`, ali ne i `sha256`, iako AC7 traži hash. Problem je pre-existing (blok nije diran u ovom diffu), pa nije uzrokovan Storyjem 2.2.
+
